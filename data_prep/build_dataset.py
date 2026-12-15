@@ -117,14 +117,26 @@ def label_lines(s: Sample) -> list[str]:
     return [f"{c} " + " ".join(f"{v:.6f}" for v in poly.reshape(-1)) for c, poly in s.polygons]
 
 
+def _placeholder(tile, text: str) -> np.ndarray:
+    img = np.full((tile[1], tile[0], 3), 60, np.uint8)
+    cv2.putText(img, text, (10, tile[1] // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2)
+    return img
+
+
 def draw_preview(samples: list[Sample], path: Path, per_source: int, rng: random.Random, tile=(320, 240)):
+    """One row per source with labelled examples. A source with no labelled instances is shown with a red warning
+    instead of a silent black row, so a broken class mapping is visible at a glance."""
     colours = {POTHOLE: (0, 80, 255), CRACK: (255, 200, 0)}
     rows = []
     for source in sorted({s.source for s in samples}):
-        pool = [s for s in samples if s.source == source and s.polygons]
+        labelled = [s for s in samples if s.source == source and s.polygons]
+        pool = labelled or [s for s in samples if s.source == source]
         tiles = []
         for s in rng.sample(pool, min(per_source, len(pool))):
             img = cv2.imread(str(s.image))
+            if img is None:
+                tiles.append(_placeholder(tile, f"unreadable: {s.image.name[:28]}"))
+                continue
             overlay = img.copy()
             for c, poly in s.polygons:
                 pts = np.round(poly * [s.width, s.height]).astype(np.int32)
@@ -133,8 +145,12 @@ def draw_preview(samples: list[Sample], path: Path, per_source: int, rng: random
             img = cv2.addWeighted(overlay, 0.45, img, 0.55, 0)
             img = cv2.resize(img, tile)
             cv2.putText(img, source, (6, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 255, 255), 2)
+            if not labelled:
+                cv2.putText(img, "NO LABELLED INSTANCES", (6, 44), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 255), 2)
             tiles.append(img)
-        tiles += [np.zeros((tile[1], tile[0], 3), np.uint8)] * (per_source - len(tiles))
+        if len(tiles) < per_source:
+            print(f"[preview] WARNING: {source} has {len(labelled)} labelled train images (preview needs {per_source})")
+        tiles += [_placeholder(tile, f"{source}: no more samples")] * (per_source - len(tiles))
         rows.append(np.hstack(tiles))
     path.parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(path), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 85])

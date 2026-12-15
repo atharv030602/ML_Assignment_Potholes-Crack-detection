@@ -29,6 +29,12 @@ Not used:
 1. **One class space.** `0 = pothole`, `1 = crack`. Roboflow polygons are kept. Instances of other classes are
    dropped. Images whose pothole label is only a box (no mask) are skipped, because keeping them would teach "this
    pothole is background".
+   * Class names come from each source's own `data.yaml`. Where they aren't self-explanatory, `sources.py` holds an
+     explicit `class_map`. The *Potholes and Roads* export names its classes `['0', 'road']`, so `'0'` maps to
+     pothole and `road` is dropped.
+   * The build **stops** if a source loses every instance to the class mapping. It **warns** if a source ends up
+     more than 50% background. The label preview marks such sources in red. Without these checks, a mis-mapped
+     source would quietly become thousands of "background" images showing real potholes.
 2. **Crack masks → polygons** (`mask_to_polygons.py`):
    * *Closing* (7 px at 640 scale) joins fragments of one crack, so it becomes one instance.
    * *Dilation* (radius 2 px at 640 scale) widens cracks. YOLOv8-seg computes its mask loss at ¼ resolution
