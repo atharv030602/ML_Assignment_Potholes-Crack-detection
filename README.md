@@ -1,0 +1,34 @@
+# Real-time Pothole & Crack Detection
+
+Walk along a road with a phone camera. A YOLOv8 segmentation model finds **potholes** and **cracks**, draws their
+masks live, and reports each defect once — photo, GPS location and severity — to a live map dashboard.
+
+> Work in progress. See [PLAN.md](PLAN.md) for the build plan.
+
+| | |
+|---|---|
+| Live link | _TBD_ |
+| Demo video | _TBD_ |
+| Model | YOLOv8s-seg, 2 classes (`pothole`, `crack`), trained from COCO weights |
+
+## Repository layout
+
+```
+data_prep/          download, convert, deduplicate and split the datasets
+training/           training / evaluation / export scripts + Kaggle notebook
+training_outputs/   results.png, confusion_matrix.png, val_predictions.jpg, best.pt, training_report.md
+app/                FastAPI server, dashboard, upload page, live phone page
+road_test/          real road test log and counts
+docs/               figures used in this README
+```
+
+## Datasets
+
+| Dataset | Used for | Licence |
+|---|---|---|
+| Potholes Detection Segmentation (Roboflow, `project-uyrxf`) | pothole | CC BY 4.0 |
+| Potholes and Roads Instance Segmentation (Roboflow, `road-dataset-rpv8i`) | pothole + background | _see dataset page_ |
+| CRACK500 (Zhang et al., ICIP 2016 / Yang et al., T-ITS 2019) | crack | research use, cite paper |
+| DeepCrack (Liu et al., Neurocomputing 2019) | crack | research use, cite paper |
+
+Details of how they were combined: see `data_prep/README.md` (generated stats in `docs/dataset_stats.md`).

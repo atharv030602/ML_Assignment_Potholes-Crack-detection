@@ -1,0 +1,32 @@
+# Raw downloads and built datasets (multi-GB, rebuilt by data_prep/)
+raw/
+datasets/
+*.zip
+
+# Training runs (curated outputs are copied into training_outputs/)
+runs/
+wandb/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Secrets
+.env
+*.key
+
+# App runtime data (reports + photos are created at runtime)
+app/data/
+
+# Assignment brief (company document, not part of the code)
+ML_Assignment_Pothole.pdf
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
