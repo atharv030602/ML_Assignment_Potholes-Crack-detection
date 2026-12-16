@@ -23,9 +23,11 @@ class YoloSeg {
   // Try WebGPU first (fast on recent phones), then multi-threaded WebAssembly.
   static async create(url, opts) {
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 4) : 1;
-    const tries = [];
-    if (opts.preferWebGPU !== false && navigator.gpu) tries.push("webgpu");
-    tries.push("wasm");
+    const tries = opts.backends ? [...opts.backends] : [];
+    if (!opts.backends) {
+      if (navigator.gpu) tries.push("webgpu");
+      tries.push("wasm");
+    }
     let lastErr = null;
     for (const ep of tries) {
       try {
@@ -39,6 +41,10 @@ class YoloSeg {
       }
     }
     throw lastErr;
+  }
+
+  release() {
+    return this.session.release?.();
   }
 
   async warmup() {

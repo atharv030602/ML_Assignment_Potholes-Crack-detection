@@ -10,26 +10,44 @@ APP_DIR = Path(__file__).resolve().parent
 STATIC_DIR = APP_DIR / "static"
 MODELS_DIR = STATIC_DIR / "models"
 
-# Server model preference: the 640 px export is the most accurate; smaller ones are for slow phones.
-_MODEL_CANDIDATES = ("best_640.onnx", "best_480.onnx", "best_416.onnx", "best.onnx")
-
-
 def _env(name: str, default, cast=str):
     value = os.environ.get(name)
     return default if value in (None, "") else cast(value)
 
 
+def model_files() -> list[dict]:
+    """ONNX exports in static/models, cheapest first. Files are named <variant>_<imgsz>.onnx (y8n_416.onnx).
+
+    ``cost`` is a relative compute estimate: weights size (MB) x (imgsz / 640)^2. YOLOv8s is ~3.4x YOLOv8n, and
+    compute grows with the square of the input size. The phone uses it to step down when it is too slow.
+    """
+    out = []
+    for p in sorted(MODELS_DIR.glob("*.onnx")) if MODELS_DIR.exists() else []:
+        variant, _, size = p.stem.rpartition("_")
+        imgsz = int(size) if size.isdigit() else None
+        size_mb = p.stat().st_size / 1e6
+        out.append({"path": p, "name": p.stem, "variant": variant or p.stem, "imgsz": imgsz,
+                    "size_mb": round(size_mb, 1), "cost": round(size_mb * ((imgsz or 640) / 640) ** 2, 2)})
+    return sorted(out, key=lambda m: m["cost"])
+
+
 def _default_model() -> Path | None:
-    for name in _MODEL_CANDIDATES:
-        if (MODELS_DIR / name).exists():
-            return MODELS_DIR / name
-    found = sorted(MODELS_DIR.glob("*.onnx")) if MODELS_DIR.exists() else []
-    return found[0] if found else None
+    """Uploads and /predict use the most expensive (most accurate) export."""
+    files = model_files()
+    return files[-1]["path"] if files else None
+
+
+def _default_fast_model() -> Path | None:
+    """Live frames streamed from phones that cannot run the model need speed: the cheapest export at >= 416 px."""
+    files = model_files()
+    fast = [m for m in files if (m["imgsz"] or 0) >= 416] or files
+    return fast[0]["path"] if fast else None
 
 
 @dataclass(frozen=True)
 class Settings:
     model_path: Path | None
+    fast_model_path: Path | None
     data_dir: Path
     thresholds_path: Path
     conf: float  # detection confidence threshold
@@ -50,6 +68,7 @@ def load_settings() -> Settings:
     data_dir = Path(_env("DATA_DIR", str(APP_DIR / "data")))
     return Settings(
         model_path=Path(model) if model else _default_model(),
+        fast_model_path=Path(os.environ["FAST_MODEL_PATH"]) if os.environ.get("FAST_MODEL_PATH") else _default_fast_model(),
         data_dir=data_dir,
         thresholds_path=Path(_env("SEVERITY_THRESHOLDS", str(APP_DIR / "severity_thresholds.json"))),
         conf=_env("CONF_THRESHOLD", 0.35, float),

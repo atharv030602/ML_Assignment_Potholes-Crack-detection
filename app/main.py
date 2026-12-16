@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from .config import MODELS_DIR, STATIC_DIR, load_settings
+from .config import STATIC_DIR, load_settings, model_files
 from .detector import SegModel, detection_from_mask_png, detection_from_polygons
 from .events import EventBus
 from .images import decode_image, draw_detections, encode_jpeg
@@ -37,16 +37,20 @@ DEFAULT_CLASSES = {"pothole": 0, "crack": 1}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = SETTINGS
-    app.state.model, app.state.model_error = None, None
+    app.state.model, app.state.fast_model, app.state.model_error = None, None, None
     if s.model_path and s.model_path.exists():
         try:
             app.state.model = SegModel(s.model_path, s.conf, s.iou, s.max_det)
             log.info("model loaded: %s", app.state.model.info())
+            app.state.fast_model = app.state.model
+            if s.fast_model_path and s.fast_model_path.exists() and s.fast_model_path != s.model_path:
+                app.state.fast_model = SegModel(s.fast_model_path, s.conf, s.iou, s.max_det)
+                log.info("fast model for streamed live frames: %s", s.fast_model_path.name)
         except Exception as e:  # keep the dashboard up even if the model file is broken
             app.state.model_error = f"failed to load {s.model_path}: {e}"
             log.error(app.state.model_error)
     else:
-        app.state.model_error = "no ONNX model found: put best_640.onnx in app/static/models or set MODEL_PATH"
+        app.state.model_error = "no ONNX model found: put e.g. y8s_640.onnx in app/static/models or set MODEL_PATH"
         log.warning(app.state.model_error)
     app.state.severity = Severity(s.thresholds_path)
     app.state.store = Store(s.data_dir / "reports.sqlite3")
@@ -69,8 +73,8 @@ app.mount("/media", StaticFiles(directory=PHOTOS_DIR), name="media")
 
 
 # --------------------------------------------------------------------------------------------- helpers
-def _model(request: Request) -> SegModel:
-    model = request.app.state.model
+def _model(request: Request, fast: bool = False) -> SegModel:
+    model = request.app.state.fast_model if fast else request.app.state.model
     if model is None:
         raise HTTPException(503, request.app.state.model_error or "model not loaded")
     return model
@@ -115,13 +119,22 @@ def upload_page():
     return _page("upload.html")
 
 
-@app.get("/live", include_in_schema=False)
-def live_page():
-    response = _page("live.html")
+def _isolated_page(name: str) -> FileResponse:
+    response = _page(name)
     # Cross-origin isolation unlocks SharedArrayBuffer, i.e. multi-threaded WebAssembly for on-phone inference.
     response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
     return response
+
+
+@app.get("/live", include_in_schema=False)
+def live_page():
+    return _isolated_page("live.html")
+
+
+@app.get("/bench", include_in_schema=False)
+def bench_page():
+    return _isolated_page("bench.html")
 
 
 # --------------------------------------------------------------------------------------------- info
@@ -132,6 +145,7 @@ def health(request: Request):
         "status": "ok",
         "model_loaded": model is not None,
         "model": model.info() if model else request.app.state.model_error,
+        "fast_model": request.app.state.fast_model.path.name if request.app.state.fast_model else None,
         "uptime_s": round(time.time() - request.app.state.started),
         "dashboards_connected": request.app.state.bus.subscribers,
     }
@@ -141,11 +155,8 @@ def health(request: Request):
 def config(request: Request):
     """Everything the phone page needs: classes, severity thresholds, dedup rule and the ONNX models it can load."""
     model = request.app.state.model
-    phone_models = []
-    for p in sorted(MODELS_DIR.glob("*.onnx")) if MODELS_DIR.exists() else []:
-        size = "".join(ch for ch in p.stem.rsplit("_", 1)[-1] if ch.isdigit())
-        phone_models.append({"url": f"/static/models/{p.name}", "imgsz": int(size) if size else None,
-                             "size_mb": round(p.stat().st_size / 1e6, 1)})
+    phone_models = [{"url": f"/static/models/{m['path'].name}", **{k: v for k, v in m.items() if k != "path"}}
+                    for m in model_files()]  # cheapest first
     return {
         "classes": model.info()["classes"] if model else list(DEFAULT_CLASSES),
         "model": model.info() if model else None,
@@ -171,11 +182,12 @@ async def predict(
     report: bool = Form(False, description="also put the detections on the map (needs lat/lon or EXIF GPS)"),
     annotate: bool = Form(False, description="add the photo with masks drawn as base64 JPEG"),
     conf: float | None = Form(None, ge=0.01, le=1, description="confidence threshold (default from server)"),
+    fast: bool = Form(False, description="use the small fast model (live frames streamed from a phone)"),
 ):
     """Detect potholes and cracks. Returns masks as polygons (normalised 0-1 x/y), confidence and severity."""
     if (lat is None) != (lon is None):
         raise HTTPException(422, "give both lat and lon, or neither")
-    model = _model(request)
+    model = _model(request, fast)
     bgr, (ow, oh), exif_gps = await _read_image(file)
     dets, timing = await run_in_threadpool(model.predict, bgr, conf)
     h, w = bgr.shape[:2]
@@ -330,6 +342,29 @@ def clear_reports(request: Request, x_admin_token: str | None = Header(None)):
     n = request.app.state.reports.clear()
     request.app.state.bus.publish("reset", {"deleted": n})
     return {"deleted": n}
+
+
+class BenchResult(BaseModel):
+    user_agent: str = Field(max_length=400)
+    gpu: str | None = Field(None, max_length=200)
+    threads: int | None = None
+    results: list[dict] = Field(max_length=40)
+
+
+@app.post("/api/bench", tags=["info"])
+def save_bench(b: BenchResult):
+    """On-phone speed test results from /bench, kept for the training report (FPS per model / size / backend)."""
+    entry = {"time": time.time(), **b.model_dump()}
+    with open(SETTINGS.data_dir / "bench.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+    return {"saved": True}
+
+
+@app.get("/api/bench", tags=["info"])
+def list_bench():
+    path = SETTINGS.data_dir / "bench.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line] if path.exists() else []
+    return {"runs": rows}
 
 
 @app.get("/api/stream", tags=["reports"])

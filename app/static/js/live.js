@@ -16,7 +16,7 @@ const TRACK = {
   maxMisses: 6, // a track survives ~1 s of missed frames (motion blur, a passing foot)
   cooldownS: 60, // a new track of the same type within cooldownM metres of a report sent
   cooldownM: 8, //   in the last cooldownS seconds is the same defect seen again -> not re-reported
-  maxFixAgeS: 15, // an older GPS fix is not trusted
+  maxFixAgeS: 15, // an older fix is refreshed before use (phones send no updates while standing still)
 };
 const MIN_FPS = 5;
 
@@ -158,10 +158,10 @@ async function updateNet() {
 window.addEventListener("offline", updateNet);
 
 // ------------------------------------------------------------------------------------------ reporting
-const toJpeg = (canvas) => new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.85));
+const toJpeg = (canvas, quality = 0.85) => new Promise((res) => canvas.toBlob(res, "image/jpeg", quality));
 
 function deviceInfo() {
-  const engine = S.mode === "phone" ? `${S.model.backend} ${S.model.imgsz}px` : "server";
+  const engine = S.mode === "phone" ? `${S.model.backend} ${S.modelInfo.name}` : `server ${S.serverModel || ""}`;
   return `${engine} ${S.fps.toFixed(1)} FPS`;
 }
 
@@ -177,12 +177,27 @@ function submit(track, dets, isUpgrade) {
     isUpgrade,
   };
   const fix = S.fix;
-  if (!fix || (Date.now() - fix.t) / 1000 > TRACK.maxFixAgeS) {
+  if (!fix) {
     S.waitingForFix.push(item);
     log(`${esc(track.name)} found — waiting for GPS…`);
-    return;
+  } else if ((Date.now() - fix.t) / 1000 > TRACK.maxFixAgeS) {
+    freshFix().then((f) => dispatch(item, f || fix));
+  } else {
+    dispatch(item, fix);
   }
-  dispatch(item, fix);
+}
+
+function setFix(p) {
+  S.fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
+  $("gps").textContent = `GPS ±${Math.round(p.coords.accuracy)} m`;
+  $("gps").className = "pill " + (p.coords.accuracy <= 20 ? "ok" : "bad");
+  return S.fix;
+}
+
+// One-off position request; resolves null if the phone cannot answer within 4 s.
+function freshFix() {
+  return new Promise((res) => navigator.geolocation.getCurrentPosition(
+    (p) => res(setFix(p)), () => res(null), { enableHighAccuracy: true, maximumAge: 2000, timeout: 4000 }));
 }
 
 async function dispatch(item, fix) {
@@ -253,22 +268,30 @@ function track(dets, vw, vh) {
 const raster = document.createElement("canvas");
 const rctx = raster.getContext("2d", { willReadFrequently: true });
 
-// Fallback for phones that cannot run the model: send a small JPEG to /predict and rasterise the returned polygons.
-async function detectOnServer(vw, vh) {
-  const scale = Math.min(1, 640 / Math.max(vw, vh));
+// ------------------------------------------------------------------------------------------ server mode
+// Phones too slow for on-device inference stream frames to the server's fast model. Up to PIPELINE requests are in
+// flight, so the frame rate follows server throughput instead of the network round trip; a result that arrives
+// after a newer one is dropped. The masks trail the camera by about one round trip.
+const PIPELINE = 3;
+const SEND_SIDE = 480; // longest side of streamed frames (the fast server model runs at 416 px)
+const pipe = { inflight: 0, seq: 0, shown: 0 };
+
+async function predictOnServer(bitmap, vw, vh) {
+  const scale = Math.min(1, SEND_SIDE / Math.max(vw, vh));
   const sw = Math.round(vw * scale), sh = Math.round(vh * scale);
-  const small = detectOnServer.canvas || (detectOnServer.canvas = document.createElement("canvas"));
+  const small = document.createElement("canvas");
   small.width = sw; small.height = sh;
-  small.getContext("2d").drawImage(frame, 0, 0, sw, sh);
+  small.getContext("2d").drawImage(bitmap, 0, 0, sw, sh);
   const fd = new FormData();
-  fd.append("file", await toJpeg(small), "frame.jpg");
+  fd.append("file", await toJpeg(small, 0.7), "frame.jpg");
   fd.append("conf", $("conf").value);
+  fd.append("fast", "true");
   const res = await fetch("/predict", { method: "POST", body: fd });
   if (!res.ok) throw new Error(`server ${res.status}`);
   const data = await res.json();
-  const mw = Math.round(sw / 4), mh = Math.round(sh / 4);
+  const mw = Math.round(sw / 4), mh = Math.round(sh / 4); // same resolution as on-device masks
   raster.width = mw; raster.height = mh;
-  return data.detections.map((d) => {
+  const dets = data.detections.map((d) => {
     rctx.clearRect(0, 0, mw, mh);
     rctx.fillStyle = "#fff";
     rctx.beginPath();
@@ -282,6 +305,28 @@ async function detectOnServer(vw, vh) {
     for (let i = 0; i < mask.length; i++) mask[i] = px[i * 4 + 3] > 127 ? 1 : 0;
     return { name: d.class, score: d.confidence, box: d.box.map((v) => v / scale), mask, mw, mh, areaFrac: d.area_frac };
   });
+  return { dets, model: data.model, inferMs: data.timing_ms.inference_ms };
+}
+
+async function serverLoop() {
+  while (S.running && S.mode === "server") {
+    if (pipe.inflight >= PIPELINE || video.readyState < 2 || !video.videoWidth) { await sleep(15); continue; }
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const bitmap = await createImageBitmap(video);
+    const seq = ++pipe.seq;
+    pipe.inflight++;
+    predictOnServer(bitmap, vw, vh)
+      .then((r) => {
+        if (seq <= pipe.shown || !S.running || S.mode !== "server") return; // stale
+        pipe.shown = seq;
+        S.serverModel = r.model.replace(/\.onnx$/, "");
+        S.inferMs.push(r.inferMs);
+        show(r.dets, bitmap, vw, vh);
+      })
+      .catch(async (e) => { log(`Server error: ${esc(e.message)}`); await sleep(1000); })
+      .finally(() => { pipe.inflight--; bitmap.close(); });
+    await sleep(60); // stagger requests so they don't all come back together
+  }
 }
 
 function draw(dets, vw, vh) {
@@ -322,53 +367,69 @@ function draw(dets, vw, vh) {
 
 function hud() {
   const el = $("fps");
-  const engine = S.mode === "phone" && S.model ? `${S.model.backend.toUpperCase()} ${S.model.imgsz}` : "SERVER";
+  const engine = S.mode === "phone" && S.model ? `${S.model.backend.toUpperCase()} ${S.modelInfo.name}` : `SERVER ${S.serverModel || ""}`;
   el.textContent = `${S.fps.toFixed(1)} FPS · ${engine}`;
   el.className = "pill " + (S.fps >= MIN_FPS ? "ok" : "bad");
   if (S.frames % 15 === 0) {
     const secs = (performance.now() - S.started) / 1000;
     const med = [...S.inferMs].sort((a, b) => a - b)[Math.floor(S.inferMs.length / 2)];
     $("stats").innerHTML = `Frames ${S.frames} · mean ${(S.frames / secs).toFixed(1)} FPS since start` +
-      (med ? ` · median inference ${med.toFixed(0)} ms` : "") +
+      (med ? ` · median ${S.mode === "phone" ? "on-phone" : "server"} inference ${med.toFixed(0)} ms` : "") +
       ` · camera ${video.videoWidth}×${video.videoHeight}` +
       (S.mode === "phone" ? ` · WASM threads ${ort.env.wasm.numThreads}` : "");
   }
 }
 
-async function loop() {
-  while (S.running) {
-    const t0 = performance.now();
+// Everything after detection is shared by both modes. ``source`` is the frame the detections belong to.
+function show(dets, source, vw, vh) {
+  if (source !== frame) { // the report photo must be this frame, not the newer one on screen
+    if (frame.width !== vw || frame.height !== vh) { frame.width = vw; frame.height = vh; }
+    fctx.drawImage(source, 0, 0, vw, vh);
+  }
+  if (S.inferMs.length > 300) S.inferMs.shift();
+  for (const d of dets) d.severity = severityOf(d.name, d.areaFrac);
+  draw(dets, vw, vh);
+  if ($("autoReport").checked) track(dets, vw, vh);
+  const now = performance.now();
+  if (S.lastShow) {
+    const fps = 1000 / Math.max(1, now - S.lastShow); // masks shown per second
+    S.fps = S.fps ? S.fps * 0.85 + fps * 0.15 : fps;
+  }
+  S.lastShow = now;
+  S.frames++;
+  S.modelFrames++;
+  hud();
+}
+
+async function phoneLoop() {
+  while (S.running && S.mode === "phone") {
     if (video.readyState < 2 || !video.videoWidth) { await sleep(50); continue; }
     const vw = video.videoWidth, vh = video.videoHeight;
     if (frame.width !== vw || frame.height !== vh) { frame.width = vw; frame.height = vh; }
     fctx.drawImage(video, 0, 0, vw, vh);
-    let dets;
+    let r;
     try {
-      if (S.mode === "phone") {
-        const r = await S.model.detect(frame, vw, vh);
-        dets = r.dets;
-        S.inferMs.push(r.timing.infer);
-        if (S.inferMs.length > 300) S.inferMs.shift();
-      } else {
-        dets = await detectOnServer(vw, vh);
-      }
+      r = await S.model.detect(frame, vw, vh);
     } catch (e) {
       console.error(e);
       log(`Detection error: ${esc(e.message)}`);
       await sleep(800);
       continue;
     }
-    if (!S.running) break;
-    for (const d of dets) d.severity = severityOf(d.name, d.areaFrac);
-    draw(dets, vw, vh);
-    if ($("autoReport").checked) track(dets, vw, vh);
-    const dt = performance.now() - t0;
-    S.fps = S.fps ? S.fps * 0.85 + (1000 / dt) * 0.15 : 1000 / dt;
-    S.frames++;
-    S.modelFrames++;
-    hud();
+    if (!S.running || S.mode !== "phone") break;
+    S.inferMs.push(r.timing.infer);
+    show(r.dets, frame, vw, vh);
     await autoTune();
     await new Promise(requestAnimationFrame); // let the browser paint the overlay
+  }
+}
+
+async function loop() {
+  while (S.running) {
+    S.lastShow = 0;
+    S.fps = 0;
+    if (S.mode === "phone" && S.model) await phoneLoop();
+    else await serverLoop();
   }
 }
 
@@ -376,23 +437,28 @@ async function loop() {
 async function autoTune() {
   if (S.mode !== "phone" || S.modelFrames !== 40) return;
   const mean = S.modelFrames / ((performance.now() - S.modelStart) / 1000);
-  const smaller = S.models.filter((m) => m.imgsz < S.modelInfo.imgsz).pop();
-  if (mean < MIN_FPS && smaller) {
-    log(`${mean.toFixed(1)} FPS at ${S.modelInfo.imgsz} px — switching to ${smaller.imgsz} px to stay above ${MIN_FPS} FPS`);
-    await loadPhoneModel(smaller);
+  const cheaper = S.models.filter((m) => m.cost < S.modelInfo.cost).pop(); // models are sorted cheapest first
+  if (mean < MIN_FPS && cheaper) {
+    log(`${mean.toFixed(1)} FPS with ${esc(S.modelInfo.name)} — switching to ${esc(cheaper.name)} to stay above ${MIN_FPS} FPS`);
+    await loadPhoneModel(cheaper);
+  } else if (mean < MIN_FPS) {
+    log(`This phone runs the smallest model at ${mean.toFixed(1)} FPS. For more, ⚙ → run the model on the server.`);
   }
 }
 
 // ------------------------------------------------------------------------------------------ start / stop
 async function loadPhoneModel(m) {
-  status(`Downloading model (${m.imgsz} px, ${m.size_mb} MB)…`);
+  status(`Downloading model ${m.name} (${m.size_mb} MB)…`);
   $("go").disabled = true;
   try {
+    const previous = S.model;
     S.model = await YoloSeg.create(m.url, { imgsz: m.imgsz, names: S.cfg.classes, conf: Number($("conf").value) });
+    previous?.release();
     S.modelInfo = m;
     S.mode = "phone";
     $("modelSel").value = m.url;
-    status(`Ready · ${S.model.backend.toUpperCase()} · ${m.imgsz} px${self.crossOriginIsolated ? "" : " · single-thread"}`);
+    localStorage.setItem("roadwatch.model", m.name); // remember what works on this phone
+    status(`Ready · ${S.model.backend.toUpperCase()} · ${m.name}${self.crossOriginIsolated ? "" : " · single-thread"}`);
   } catch (e) {
     console.error(e);
     S.mode = "server";
@@ -409,9 +475,7 @@ function startGps() {
   if (!navigator.geolocation) { $("gps").textContent = "no GPS"; $("gps").className = "pill bad"; return; }
   S.watchId = navigator.geolocation.watchPosition(
     (p) => {
-      S.fix = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() };
-      $("gps").textContent = `GPS ±${Math.round(p.coords.accuracy)} m`;
-      $("gps").className = "pill " + (p.coords.accuracy <= 20 ? "ok" : "bad");
+      setFix(p);
       const waiting = S.waitingForFix.splice(0);
       for (const it of waiting) {
         if (Date.now() - it.capturedAt < 30000) dispatch(it, S.fix);
@@ -495,8 +559,8 @@ async function init() {
   }
   $("conf").value = S.cfg.model?.conf_threshold ?? 0.35;
   $("confVal").textContent = Number($("conf").value).toFixed(2);
-  S.models = (S.cfg.phone_models || []).filter((m) => m.imgsz).sort((a, b) => a.imgsz - b.imgsz);
-  $("modelSel").innerHTML = S.models.map((m) => `<option value="${esc(m.url)}">${m.imgsz} px · ${m.size_mb} MB</option>`).join("");
+  S.models = (S.cfg.phone_models || []).filter((m) => m.imgsz).sort((a, b) => a.cost - b.cost);
+  $("modelSel").innerHTML = S.models.map((m) => `<option value="${esc(m.url)}">${esc(m.variant)} · ${m.imgsz} px · ${m.size_mb} MB</option>`).join("");
   if (!S.models.length) {
     S.mode = "server";
     $("runOn").value = "server";
@@ -505,8 +569,11 @@ async function init() {
     $("toggle").disabled = !S.cfg.model;
     return;
   }
-  // WebGPU phones can usually afford the largest input; others start small. autoTune() steps down if needed.
-  const first = navigator.gpu ? S.models[S.models.length - 1] : (S.models.find((m) => m.imgsz >= 416) || S.models[0]);
+  // Start with the model this phone used last time (see /bench), otherwise a guess by backend: with WebGPU about
+  // YOLOv8n at 640 px, on CPU about YOLOv8n at 416 px. autoTune() steps down if the phone stays under 5 FPS.
+  const saved = S.models.find((m) => m.name === localStorage.getItem("roadwatch.model"));
+  const budget = navigator.gpu ? 14 : 6; // relative cost units, see model_files() in app/config.py
+  const first = saved || S.models.filter((m) => m.cost <= budget).pop() || S.models[0];
   await loadPhoneModel(first);
 }
 

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Phone speed test</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Road<span>Watch</span></div>
+    <nav class="nav">
+      <a href="/">Map</a>
+      <a href="/upload">Upload</a>
+      <a href="/live">Live camera</a>
+      <a href="/bench" class="active">Speed test</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <h1>On-phone speed test</h1>
+    <p class="lead">Runs every exported model on this device with each available backend and measures the full frame
+      pipeline (resize + model + masks). The live page needs 5 FPS or more.</p>
+    <div class="card">
+      <div class="row" style="margin-top:0">
+        <button class="btn" id="run">Run test</button>
+        <span id="status" class="note" style="margin:0"></span>
+      </div>
+      <div class="note" id="device"></div>
+      <table class="dets" style="margin-top:12px">
+        <thead><tr><th>Model</th><th>Backend</th><th>Model run</th><th>Whole frame</th><th>FPS</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="5" style="color:var(--muted)">—</td></tr></tbody>
+      </table>
+      <div class="note">Median of 15 frames after a warm-up run. Close other apps first; phones slow down when hot.
+        Tap a row to use that model on the live page.</div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js" crossorigin="anonymous"></script>
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/yolo.js"></script>
+  <script src="/static/js/bench.js"></script>
+</body>
+</html>
