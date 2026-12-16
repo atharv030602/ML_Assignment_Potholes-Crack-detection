@@ -71,7 +71,8 @@ def main():
         shutil.copy2(ROOT / "Dockerfile", stage / "Dockerfile")
         shutil.copytree(ROOT / "app", stage / "app", ignore=shutil.ignore_patterns("data", "__pycache__", "*.pyc"))
         (stage / "README.md").write_text(SPACE_README, encoding="utf-8")
-        api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=stage, delete_patterns=["app/**", "Dockerfile", "README.md"],
+        api.upload_folder(repo_id=repo_id, repo_type="space", folder_path=stage,
+                          delete_patterns=["app/**", "Dockerfile", "README.md"],  # drop files removed locally
                           commit_message="Deploy from GitHub repo")
 
     host = f"{user}-{args.space}".lower().replace("_", "-").replace(".", "-")
