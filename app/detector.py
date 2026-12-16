@@ -176,6 +176,27 @@ class SegModel:
         return dets
 
 
+def _from_mask(class_id: int, name: str, confidence: float, mask: np.ndarray) -> Detection | None:
+    area = int(mask.sum())
+    if area == 0:
+        return None
+    ys, xs = np.nonzero(mask)
+    box = (float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1))
+    return Detection(class_id, name, float(confidence), box, mask, area / mask.size)
+
+
+def detection_from_mask_png(
+    class_id: int, name: str, confidence: float, png: bytes, shape: tuple[int, int]
+) -> Detection | None:
+    """Rebuild a Detection from the low-resolution mask image the phone sends (prototype resolution, whole frame)."""
+    small = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if small is None:
+        raise ValueError("mask_png is not a PNG image")
+    h, w = shape
+    up = cv2.resize((small > 127).astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+    return _from_mask(class_id, name, confidence, (up > 0.5).astype(np.uint8))
+
+
 def detection_from_polygons(
     class_id: int, name: str, confidence: float, polygons: list, shape: tuple[int, int]
 ) -> Detection | None:
@@ -190,10 +211,4 @@ def detection_from_polygons(
         return None
     mask = np.zeros((h, w), np.uint8)
     cv2.fillPoly(mask, pts, 1)
-    area = int(mask.sum())
-    if area == 0:
-        return None
-    allp = np.concatenate(pts)
-    x1, y1 = allp.min(0)
-    x2, y2 = allp.max(0)
-    return Detection(class_id, name, float(confidence), (float(x1), float(y1), float(x2), float(y2)), mask, area / (h * w))
+    return _from_mask(class_id, name, confidence, mask)

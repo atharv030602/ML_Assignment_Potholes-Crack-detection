@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from .config import MODELS_DIR, STATIC_DIR, load_settings
-from .detector import SegModel, detection_from_polygons
+from .detector import SegModel, detection_from_mask_png, detection_from_polygons
 from .events import EventBus
 from .images import decode_image, draw_detections, encode_jpeg
 from .reports import ReportService, public_report
@@ -31,7 +31,7 @@ log = logging.getLogger("uvicorn.error")
 SETTINGS = load_settings()
 PHOTOS_DIR = SETTINGS.data_dir / "photos"
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
-CLASS_IDS = {"pothole": 0, "crack": 1}
+DEFAULT_CLASSES = {"pothole": 0, "crack": 1}
 
 
 @asynccontextmanager
@@ -117,7 +117,11 @@ def upload_page():
 
 @app.get("/live", include_in_schema=False)
 def live_page():
-    return _page("live.html")
+    response = _page("live.html")
+    # Cross-origin isolation unlocks SharedArrayBuffer, i.e. multi-threaded WebAssembly for on-phone inference.
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+    return response
 
 
 # --------------------------------------------------------------------------------------------- info
@@ -143,7 +147,7 @@ def config(request: Request):
         phone_models.append({"url": f"/static/models/{p.name}", "imgsz": int(size) if size else None,
                              "size_mb": round(p.stat().st_size / 1e6, 1)})
     return {
-        "classes": model.info()["classes"] if model else list(CLASS_IDS),
+        "classes": model.info()["classes"] if model else list(DEFAULT_CLASSES),
         "model": model.info() if model else None,
         "severity": request.app.state.severity.info(),
         "dedup": {
@@ -225,7 +229,10 @@ class ClientDetection(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
     cls: str = Field(alias="class", description="pothole | crack")
     confidence: float = Field(ge=0, le=1)
-    polygons: list[list[list[float]]] = Field(min_length=1, max_length=20, description="normalised [[x, y], ...]")
+    polygons: list[list[list[float]]] = Field(default_factory=list, max_length=20,
+                                              description="normalised [[x, y], ...]")
+    mask_png: str | None = Field(None, max_length=300_000,
+                                 description="base64 PNG mask covering the whole frame (any resolution)")
 
 
 class ReportMeta(BaseModel):
@@ -253,12 +260,23 @@ async def create_report(
         raise HTTPException(422, json.loads(e.json(include_url=False)))
     bgr, _, _ = await _read_image(photo)
     h, w = bgr.shape[:2]
+    model = request.app.state.model
+    class_ids = {name: i for i, name in model.names.items()} if model else DEFAULT_CLASSES
     if m.detections:
         dets = []
         for cd in m.detections:
-            if cd.cls not in CLASS_IDS:
-                raise HTTPException(422, f"unknown class {cd.cls!r}; expected one of {list(CLASS_IDS)}")
-            d = detection_from_polygons(CLASS_IDS[cd.cls], cd.cls, cd.confidence, cd.polygons, (h, w))
+            if cd.cls not in class_ids:
+                raise HTTPException(422, f"unknown class {cd.cls!r}; expected one of {list(class_ids)}")
+            if cd.mask_png:
+                try:
+                    png = base64.b64decode(cd.mask_png, validate=True)
+                    d = detection_from_mask_png(class_ids[cd.cls], cd.cls, cd.confidence, png, (h, w))
+                except ValueError as e:  # binascii.Error is a ValueError too
+                    raise HTTPException(422, f"bad mask_png: {e}")
+            elif cd.polygons:
+                d = detection_from_polygons(class_ids[cd.cls], cd.cls, cd.confidence, cd.polygons, (h, w))
+            else:
+                raise HTTPException(422, "each detection needs mask_png or polygons")
             if d is not None:
                 dets.append(d)
     else:

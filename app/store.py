@@ -163,11 +163,9 @@ class Store:
             )
             self.db.commit()
 
-    def clear(self) -> list[str]:
-        """Delete everything; returns photo file names so the caller can remove them."""
+    def clear(self):
+        """Delete all reports and sightings (photo files are removed by the report service)."""
         with self.lock:
-            files = [p for r in self.db.execute("SELECT photo, photo_raw FROM reports") for p in r if p]
             self.db.execute("DELETE FROM sightings")
             self.db.execute("DELETE FROM reports")
             self.db.commit()
-        return files
