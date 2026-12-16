@@ -1,0 +1,7 @@
+{
+  "device": "Tesla T4",
+  "imgsz": 640,
+  "pipeline_ms_mean": 14.94,
+  "fps_pipeline": 66.9,
+  "fps_wall_incl_image_decode": 58.2
+}

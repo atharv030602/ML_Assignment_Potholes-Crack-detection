@@ -1,0 +1,15 @@
+{
+  "crack": {
+    "minor_max": 0.00822,
+    "moderate_max": 0.04229,
+    "n_train_instances": 4765,
+    "median": 0.01999
+  },
+  "pothole": {
+    "minor_max": 0.00846,
+    "moderate_max": 0.0436,
+    "n_train_instances": 1389,
+    "median": 0.01687
+  },
+  "_note": "severity = mask area / frame area; minor <= minor_max < moderate <= moderate_max < severe. Tertiles of training-set instance areas; recalibrate with field frames if needed."
+}

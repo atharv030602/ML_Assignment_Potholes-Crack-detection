@@ -30,3 +30,7 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Exported ONNX models (46 MB each for v8s); rebuild with training/export.py from training_outputs/*/best.pt.
+# deploy/deploy_hf.py uploads them from disk.
+app/static/models/*.onnx
