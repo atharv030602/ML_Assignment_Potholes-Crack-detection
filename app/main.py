@@ -1,0 +1,337 @@
+"""FastAPI app: /predict, report intake, live updates (SSE) and the web pages.
+
+Run locally:  uvicorn app.main:app --reload    then open http://localhost:8000
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from .config import MODELS_DIR, STATIC_DIR, load_settings
+from .detector import SegModel, detection_from_polygons
+from .events import EventBus
+from .images import decode_image, draw_detections, encode_jpeg
+from .reports import ReportService, public_report
+from .severity import Severity
+from .store import Store
+
+log = logging.getLogger("uvicorn.error")
+SETTINGS = load_settings()
+PHOTOS_DIR = SETTINGS.data_dir / "photos"
+PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+CLASS_IDS = {"pothole": 0, "crack": 1}
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = SETTINGS
+    app.state.model, app.state.model_error = None, None
+    if s.model_path and s.model_path.exists():
+        try:
+            app.state.model = SegModel(s.model_path, s.conf, s.iou, s.max_det)
+            log.info("model loaded: %s", app.state.model.info())
+        except Exception as e:  # keep the dashboard up even if the model file is broken
+            app.state.model_error = f"failed to load {s.model_path}: {e}"
+            log.error(app.state.model_error)
+    else:
+        app.state.model_error = "no ONNX model found: put best_640.onnx in app/static/models or set MODEL_PATH"
+        log.warning(app.state.model_error)
+    app.state.severity = Severity(s.thresholds_path)
+    app.state.store = Store(s.data_dir / "reports.sqlite3")
+    app.state.reports = ReportService(app.state.store, app.state.severity, s, PHOTOS_DIR)
+    app.state.bus = EventBus()
+    app.state.started = time.time()
+    yield
+    app.state.store.close()
+
+
+app = FastAPI(
+    title="Road damage detection API",
+    description="YOLOv8-seg pothole and crack segmentation, GPS reports with duplicate merging, live map updates.",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/media", StaticFiles(directory=PHOTOS_DIR), name="media")
+
+
+# --------------------------------------------------------------------------------------------- helpers
+def _model(request: Request) -> SegModel:
+    model = request.app.state.model
+    if model is None:
+        raise HTTPException(503, request.app.state.model_error or "model not loaded")
+    return model
+
+
+async def _read_image(file: UploadFile):
+    data = await file.read()
+    if not data:
+        raise HTTPException(400, "empty file")
+    if len(data) > SETTINGS.max_upload_mb * 1e6:
+        raise HTTPException(413, f"image larger than {SETTINGS.max_upload_mb} MB")
+    try:
+        return await run_in_threadpool(decode_image, data, SETTINGS.max_side)
+    except Exception:
+        raise HTTPException(400, "not a readable image (JPEG, PNG or WebP expected)")
+
+
+def _publish(request: Request, results: list[dict]):
+    for r in results:
+        if r["status"] != "duplicate":
+            request.app.state.bus.publish("report", r)
+            rep = r["report"]
+            log.info("report %s #%d %s %s (%.6f, %.6f) sightings=%d", r["status"], rep["id"], rep["type"],
+                     rep["severity"], rep["lat"], rep["lon"], rep["sightings"])
+
+
+def _page(name: str) -> FileResponse:
+    path = STATIC_DIR / name
+    if not path.exists():
+        raise HTTPException(404, f"{name} not built yet")
+    return FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+
+# --------------------------------------------------------------------------------------------- pages
+@app.get("/", include_in_schema=False)
+def dashboard_page():
+    return _page("index.html")
+
+
+@app.get("/upload", include_in_schema=False)
+def upload_page():
+    return _page("upload.html")
+
+
+@app.get("/live", include_in_schema=False)
+def live_page():
+    return _page("live.html")
+
+
+# --------------------------------------------------------------------------------------------- info
+@app.get("/health", tags=["info"])
+def health(request: Request):
+    model = request.app.state.model
+    return {
+        "status": "ok",
+        "model_loaded": model is not None,
+        "model": model.info() if model else request.app.state.model_error,
+        "uptime_s": round(time.time() - request.app.state.started),
+        "dashboards_connected": request.app.state.bus.subscribers,
+    }
+
+
+@app.get("/api/config", tags=["info"])
+def config(request: Request):
+    """Everything the phone page needs: classes, severity thresholds, dedup rule and the ONNX models it can load."""
+    model = request.app.state.model
+    phone_models = []
+    for p in sorted(MODELS_DIR.glob("*.onnx")) if MODELS_DIR.exists() else []:
+        size = "".join(ch for ch in p.stem.rsplit("_", 1)[-1] if ch.isdigit())
+        phone_models.append({"url": f"/static/models/{p.name}", "imgsz": int(size) if size else None,
+                             "size_mb": round(p.stat().st_size / 1e6, 1)})
+    return {
+        "classes": model.info()["classes"] if model else list(CLASS_IDS),
+        "model": model.info() if model else None,
+        "severity": request.app.state.severity.info(),
+        "dedup": {
+            "radius_m": SETTINGS.dedup_radius_m,
+            "max_radius_m": SETTINGS.dedup_max_radius_m,
+            "rule": "same type within max(radius, GPS accuracy) metres of an existing report -> merged into it",
+        },
+        "phone_models": phone_models,
+        "privacy_blur": SETTINGS.blur,
+    }
+
+
+# --------------------------------------------------------------------------------------------- detection API
+@app.post("/predict", tags=["detection"])
+async def predict(
+    request: Request,
+    file: UploadFile = File(..., description="photo (JPEG / PNG / WebP)"),
+    lat: float | None = Form(None, ge=-90, le=90, description="latitude of the photo (optional)"),
+    lon: float | None = Form(None, ge=-180, le=180, description="longitude of the photo (optional)"),
+    accuracy: float | None = Form(None, ge=0, description="GPS accuracy in metres (optional)"),
+    report: bool = Form(False, description="also put the detections on the map (needs lat/lon or EXIF GPS)"),
+    annotate: bool = Form(False, description="add the photo with masks drawn as base64 JPEG"),
+    conf: float | None = Form(None, ge=0.01, le=1, description="confidence threshold (default from server)"),
+):
+    """Detect potholes and cracks. Returns masks as polygons (normalised 0-1 x/y), confidence and severity."""
+    if (lat is None) != (lon is None):
+        raise HTTPException(422, "give both lat and lon, or neither")
+    model = _model(request)
+    bgr, (ow, oh), exif_gps = await _read_image(file)
+    dets, timing = await run_in_threadpool(model.predict, bgr, conf)
+    h, w = bgr.shape[:2]
+    sx, sy = ow / w, oh / h
+    severity = request.app.state.severity
+    severities = [severity.classify(d.name, d.area_frac) for d in dets]
+
+    location = None
+    if lat is not None:
+        location = {"lat": lat, "lon": lon, "accuracy_m": accuracy, "source": "request"}
+    elif exif_gps:
+        location = {"lat": exif_gps[0], "lon": exif_gps[1], "accuracy_m": None, "source": "photo EXIF"}
+
+    resp = {
+        "image": {"width": ow, "height": oh},
+        "model": model.path.name,
+        "timing_ms": timing,
+        "count": len(dets),
+        "detections": [
+            {
+                "class_id": d.class_id,
+                "class": d.name,
+                "confidence": round(d.confidence, 4),
+                "severity": sev,
+                "area_frac": round(d.area_frac, 5),
+                "box": [round(d.box[0] * sx, 1), round(d.box[1] * sy, 1), round(d.box[2] * sx, 1),
+                        round(d.box[3] * sy, 1)],
+                "polygons": [[[round(float(x) / w, 5), round(float(y) / h, 5)] for x, y in p] for p in d.polygons()],
+            }
+            for d, sev in zip(dets, severities)
+        ],
+        "location": location,
+    }
+    if report:
+        if location is None:
+            raise HTTPException(422, "report=true needs lat/lon or a photo with GPS in its EXIF data")
+        results = await run_in_threadpool(
+            request.app.state.reports.submit, bgr, dets, location["lat"], location["lon"], accuracy, time.time(),
+            None, "upload", request.headers.get("user-agent", "")[:120],
+        )
+        _publish(request, results)
+        resp["reports"] = results
+    if annotate:
+        jpg = await run_in_threadpool(lambda: encode_jpeg(draw_detections(bgr, dets, severities)))
+        resp["annotated_jpeg_base64"] = base64.b64encode(jpg).decode()
+    return resp
+
+
+# --------------------------------------------------------------------------------------------- reports API
+class ClientDetection(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    cls: str = Field(alias="class", description="pothole | crack")
+    confidence: float = Field(ge=0, le=1)
+    polygons: list[list[list[float]]] = Field(min_length=1, max_length=20, description="normalised [[x, y], ...]")
+
+
+class ReportMeta(BaseModel):
+    client_id: str | None = Field(None, max_length=64, description="unique id per frame; makes retries safe")
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(None, ge=0, description="GPS accuracy (m)")
+    captured_at: float | None = Field(None, description="Unix time of the frame, seconds or milliseconds")
+    device: str | None = Field(None, max_length=120)
+    detections: list[ClientDetection] = Field(default_factory=list, max_length=50,
+                                              description="on-device detections; empty -> the server runs the model")
+
+
+@app.post("/api/reports", tags=["reports"])
+async def create_report(
+    request: Request,
+    photo: UploadFile = File(..., description="the camera frame (without overlay)"),
+    meta: str = Form(..., description="ReportMeta as JSON"),
+):
+    """Report from the live phone page. The phone sends the frame, its detections and the GPS fix; the server
+    computes severity, blurs faces/plates, draws the masks, merges duplicates and pushes the pin to dashboards."""
+    try:
+        m = ReportMeta.model_validate_json(meta)
+    except ValidationError as e:
+        raise HTTPException(422, json.loads(e.json(include_url=False)))
+    bgr, _, _ = await _read_image(photo)
+    h, w = bgr.shape[:2]
+    if m.detections:
+        dets = []
+        for cd in m.detections:
+            if cd.cls not in CLASS_IDS:
+                raise HTTPException(422, f"unknown class {cd.cls!r}; expected one of {list(CLASS_IDS)}")
+            d = detection_from_polygons(CLASS_IDS[cd.cls], cd.cls, cd.confidence, cd.polygons, (h, w))
+            if d is not None:
+                dets.append(d)
+    else:
+        dets, _ = await run_in_threadpool(_model(request).predict, bgr)
+    captured = m.captured_at / 1000 if m.captured_at and m.captured_at > 1e11 else m.captured_at
+    results = await run_in_threadpool(
+        request.app.state.reports.submit, bgr, dets, m.lat, m.lon, m.accuracy, captured, m.client_id, "live",
+        m.device,
+    )
+    _publish(request, results)
+    return {"server_time": time.time(), "results": results}
+
+
+@app.get("/api/reports", tags=["reports"])
+def list_reports(request: Request, since: float | None = Query(None, description="only reports updated after this "
+                                                                                  "Unix time"),
+                 limit: int = Query(1000, ge=1, le=5000)):
+    rows = request.app.state.store.list_reports(since, limit)
+    return {"server_time": time.time(), "reports": [public_report(r) for r in rows]}
+
+
+@app.get("/api/reports.geojson", tags=["reports"])
+def reports_geojson(request: Request):
+    """All reports as GeoJSON (open in QGIS / geojson.io for the road-test analysis)."""
+    feats = []
+    for r in request.app.state.store.list_reports(limit=100_000):
+        p = public_report(r)
+        feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [p["lon"], p["lat"]]},
+                      "properties": {k: v for k, v in p.items() if k not in ("lat", "lon")}})
+    return {"type": "FeatureCollection", "features": feats}
+
+
+@app.get("/api/reports/{report_id}", tags=["reports"])
+def get_report(request: Request, report_id: int):
+    r = request.app.state.store.get_report(report_id)
+    if not r:
+        raise HTTPException(404, "report not found")
+    return public_report(r)
+
+
+@app.get("/api/stats", tags=["reports"])
+def stats(request: Request):
+    return request.app.state.store.stats()
+
+
+@app.delete("/api/reports", tags=["reports"])
+def clear_reports(request: Request, x_admin_token: str | None = Header(None)):
+    """Remove all reports (e.g. before the road test). Needs the ADMIN_TOKEN set on the server."""
+    if not SETTINGS.admin_token or x_admin_token != SETTINGS.admin_token:
+        raise HTTPException(403, "admin token required")
+    n = request.app.state.reports.clear()
+    request.app.state.bus.publish("reset", {"deleted": n})
+    return {"deleted": n}
+
+
+@app.get("/api/stream", tags=["reports"])
+async def stream(request: Request):
+    """Server-Sent Events: ``report`` events (created / merged) as they happen; ``reset`` after a clear."""
+    bus: EventBus = request.app.state.bus
+    q = bus.subscribe()
+
+    async def events():
+        try:
+            yield f"retry: 2000\nevent: hello\ndata: {json.dumps({'server_time': time.time()})}\n\n"
+            while True:
+                try:
+                    yield await asyncio.wait_for(q.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected() or not bus.is_subscribed(q):
+                        break
+                    yield ": keep-alive\n\n"  # stops proxies from closing an idle connection
+        finally:
+            bus.unsubscribe(q)
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})

@@ -1,14 +1,22 @@
+# Everything used in this repo. The deployed server only needs app/requirements.txt.
+
 # --- Model / training ---
 ultralytics>=8.4,<8.5
 albumentations>=1.4
 torch>=2.2
-opencv-python-headless>=4.9
+# OpenCV 5 moved the Haar cascades (used for face / number-plate blur) out of the main package.
+opencv-python-headless>=4.9,<5
 numpy>=1.26
 pillow>=10.0
 pyyaml>=6.0
 tqdm>=4.66
+onnx>=1.16
+onnxslim>=0.1.30
 
 # --- Data preparation ---
 imagehash>=4.3
 roboflow>=1.1
 gdown>=5.1
+
+# --- App (server, dashboard, /predict) ---
+-r app/requirements.txt

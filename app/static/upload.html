@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Upload a photo · Road damage detection</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Road<span>Watch</span></div>
+    <nav class="nav">
+      <a href="/">Map</a>
+      <a href="/upload" class="active">Upload</a>
+      <a href="/live">Live camera</a>
+      <a href="/docs" class="wide">API</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <h1>Upload a road photo</h1>
+    <p class="lead">The model draws a mask over every pothole and crack it finds, with its confidence and severity.</p>
+
+    <div class="grid2">
+      <section>
+        <label class="drop" id="drop">
+          <input type="file" id="file" accept="image/*" hidden>
+          <strong>Choose a photo</strong> or drop it here<br>
+          <small>JPEG / PNG / WebP · on a phone you can take a picture</small>
+        </label>
+        <div class="canvas-wrap" style="margin-top:14px" id="wrap">
+          <div class="placeholder">The result appears here.</div>
+        </div>
+        <div class="note" id="timing"></div>
+      </section>
+
+      <section class="card">
+        <div class="row" style="margin-top:0">
+          <label for="conf">Confidence threshold</label>
+          <input type="range" id="conf" min="0.1" max="0.9" step="0.05" value="0.35">
+          <b id="confVal">0.35</b>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="report"> Add the detections to the map</label>
+        </div>
+        <div id="locBox" style="display:none">
+          <div class="row">
+            <input type="number" id="lat" step="any" placeholder="latitude">
+            <input type="number" id="lon" step="any" placeholder="longitude">
+          </div>
+          <div class="row">
+            <button class="btn ghost" id="locate" type="button">Use my location</button>
+          </div>
+          <div class="note">Leave empty if the photo has GPS in its EXIF data (most phone photos do).</div>
+        </div>
+        <div class="row">
+          <button class="btn" id="run" type="button" disabled>Detect</button>
+        </div>
+        <div class="msg" id="msg"></div>
+
+        <h3 style="margin:18px 0 6px;font-size:15px">Detections</h3>
+        <table class="dets">
+          <thead><tr><th>Type</th><th>Confidence</th><th>Severity</th><th>Mask area</th></tr></thead>
+          <tbody id="rows"><tr><td colspan="4" style="color:var(--muted)">—</td></tr></tbody>
+        </table>
+        <div class="note">Severity = mask area as a share of the photo, compared with the size of training-set defects.</div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/upload.js"></script>
+</body>
+</html>

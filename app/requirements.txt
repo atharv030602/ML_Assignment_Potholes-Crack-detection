@@ -1,0 +1,9 @@
+# Server only: no PyTorch, the model runs with ONNX Runtime.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pydantic>=2.7
+onnxruntime>=1.18
+opencv-python-headless>=4.9,<5
+numpy>=1.26
+pillow>=10.0

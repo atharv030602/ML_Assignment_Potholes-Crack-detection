@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Road damage map</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Road<span>Watch</span></div>
+    <span id="conn" class="status-dot">connecting…</span>
+    <nav class="nav">
+      <a href="/" class="active">Map</a>
+      <a href="/upload">Upload</a>
+      <a href="/live">Live camera</a>
+      <a href="/docs" class="wide">API</a>
+    </nav>
+  </header>
+
+  <main class="dash">
+    <div id="map" aria-label="Map of reported potholes and cracks"></div>
+
+    <aside class="side" id="side">
+      <div class="side-head" id="sideHead">
+        <div class="stats">
+          <div class="stat"><b id="nTotal">0</b><small>reports</small></div>
+          <div class="stat"><b id="nPothole">0</b><small>potholes</small></div>
+          <div class="stat"><b id="nCrack">0</b><small>cracks</small></div>
+        </div>
+        <div class="sevbar" aria-hidden="true">
+          <i id="barMinor" style="background:var(--minor);width:0"></i>
+          <i id="barModerate" style="background:var(--moderate);width:0"></i>
+          <i id="barSevere" style="background:var(--severe);width:0"></i>
+        </div>
+        <div class="sevlegend">
+          <span style="--c:var(--minor)">minor <b id="nMinor">0</b></span>
+          <span style="--c:var(--moderate)">moderate <b id="nModerate">0</b></span>
+          <span style="--c:var(--severe)">severe <b id="nSevere">0</b></span>
+        </div>
+        <div class="filters" id="filters">
+          <button class="chip on" data-f="type" data-v="pothole">● potholes</button>
+          <button class="chip on" data-f="type" data-v="crack">◆ cracks</button>
+          <button class="chip on" data-f="sev" data-v="minor">minor</button>
+          <button class="chip on" data-f="sev" data-v="moderate">moderate</button>
+          <button class="chip on" data-f="sev" data-v="severe">severe</button>
+          <button class="chip on" id="follow" title="Pan the map to each new report">follow new</button>
+        </div>
+      </div>
+      <ul class="feed" id="feed"></ul>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="lightbox" id="lightbox"><img alt=""></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/dashboard.js"></script>
+</body>
+</html>
