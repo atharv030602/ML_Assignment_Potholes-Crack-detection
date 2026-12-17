@@ -1,9 +1,10 @@
 """Evaluate a trained model on the held-out TEST split and collect the training files for submission.
 
-    python training/evaluate.py --run runs/seg/y8s_640 --data datasets/road_damage/data.yaml --out training_outputs
+    python training/evaluate.py --run runs/seg/y8s_640 --data datasets/road_damage/data.yaml --out training_outputs/y8s_640
 
 Produces in ``--out``:
-  results.png, confusion_matrix.png (+ normalised)   copied from the training run (validation set)
+  results.png, confusion_matrix.png (+ normalised)   copied from the training run (validation set); .svg on
+                                                      Ultralytics 8.4.244+, which no longer writes .png plots
   val_predictions.jpg                                 3x3 grid of test images with predicted masks
   best.pt                                             trained weights
   metrics.json / metrics.md                           per-class mask + box mAP@50 and mAP@50-95 on test (and val)
@@ -115,8 +116,12 @@ def main():
         report[split] = per_class(m, names)
     report["training"] = epochs_info(args.run)
 
-    # ---- copy training files
-    for f in ("results.png", "results.csv", "confusion_matrix.png", "confusion_matrix_normalized.png", "args.yaml"):
+    # ---- copy training files. Ultralytics <= 8.4.239 saves plots as .png, 8.4.244 as .svg: copy whichever exists.
+    for stem in ("results", "confusion_matrix", "confusion_matrix_normalized"):
+        for ext in (".png", ".svg"):
+            if (args.run / f"{stem}{ext}").exists():
+                shutil.copy2(args.run / f"{stem}{ext}", args.out / f"{stem}{ext}")
+    for f in ("results.csv", "args.yaml"):
         if (args.run / f).exists():
             shutil.copy2(args.run / f, args.out / f)
     shutil.copy2(weights, args.out / "best.pt")

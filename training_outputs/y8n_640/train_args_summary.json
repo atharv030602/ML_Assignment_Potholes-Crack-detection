@@ -1,0 +1,8 @@
+{
+  "weights": "/kaggle/working/runs/y8n_640/weights/best.pt",
+  "start_weights": "yolov8n-seg.pt",
+  "epochs_requested": 100,
+  "patience": 50,
+  "imgsz": 640,
+  "batch": 16
+}

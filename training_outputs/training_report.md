@@ -2,15 +2,18 @@
 
 | | |
 |---|---|
-| Model | YOLOv8s-seg, started from COCO weights (`yolov8s-seg.pt`), 2 classes: `pothole`, `crack` |
-| Data | 4 public datasets, 4 631 images, split 70 / 20 / 10 **before** any augmentation |
-| Trained on | Kaggle, 1 × NVIDIA Tesla T4 (16 GB), Ultralytics 8.4.239, 100 epochs in 95 min |
-| **Test mask mAP@50** | **pothole 0.806, crack 0.537, all 0.672** |
-| Test mask mAP@50-95 | pothole 0.451, crack 0.222, all 0.337 |
-| Speed | 66.9 FPS on the T4 (PyTorch, 640 px); 3.5 FPS (640 px) / 9.3 FPS (416 px) as ONNX on a laptop CPU |
+| Model | **YOLOv8s-seg** (main model, used by the server) and **YOLOv8n-seg** (small model for the phone), both started from COCO weights, 2 classes: `pothole`, `crack` |
+| Data | 4 public datasets, 4 631 images, split 70 / 20 / 10 **before** any augmentation; both models use the same split |
+| Trained on | Kaggle, 1 × NVIDIA Tesla T4 (16 GB), 100 epochs each: YOLOv8s in 95 min (Ultralytics 8.4.239), YOLOv8n in 65 min (8.4.244) |
+| **Test mask mAP@50** | **YOLOv8s: pothole 0.806, crack 0.537, all 0.672** · YOLOv8n: pothole 0.765, crack 0.543, all 0.654 |
+| Test mask mAP@50-95 | YOLOv8s: pothole 0.451, crack 0.222, all 0.337 · YOLOv8n: 0.437 / 0.222 / 0.330 |
+| Speed | T4 (PyTorch, 640 px): 66.9 FPS (s), 88.5 FPS (n). Laptop CPU (ONNX, 416 px): 9.8 FPS (s), 23 FPS (n) |
+
+Sections 1–7 describe the main YOLOv8s-seg model, section 8 the YOLOv8n-seg phone model.
 
 Files in [`y8s_640/`](y8s_640/): `best.pt`, `results.png`, `results.csv`, `confusion_matrix.png`,
 `confusion_matrix_normalized.png`, `val_predictions.jpg`, `metrics.md` / `metrics.json`, `speed.json`, `args.yaml`.
+[`y8n_640/`](y8n_640/) has the same files except the confusion matrices (see section 8).
 
 ---
 
@@ -52,7 +55,7 @@ The shares are not exactly 70/20/10 because whole photo groups move together.
 | Setting | Value | Why |
 |---|---|---|
 | Start weights | `yolov8s-seg.pt` (COCO) | Transfer learning; the brief asks for COCO weights |
-| Model size | `s` (11.8 M parameters) | Best accuracy that still trains in under 2 h on a free T4. The smaller `n` model is trained separately for the phone |
+| Model size | `s` (11.8 M parameters) | Best accuracy that still trains in under 2 h on a free T4. The smaller `n` model (3.4 M) is trained the same way for the phone (section 8) |
 | Image size | 640 | Ultralytics default; potholes seen from a few metres away are still large enough |
 | Epochs / patience | 100 / 50 | The brief asks for at least 50 epochs. Patience 50 means early stopping could never end training before epoch 50 |
 | Batch | 16 | Fits the T4's 16 GB with AMP |
@@ -143,7 +146,7 @@ The curves show that more epochs would not have helped:
   quickly (1.84 → 1.59). Validation does not change, which confirms the model had already learned what it could from
   this data.
 
-The next gain would come from more and better data (section 8), not from more epochs.
+The next gain would come from more and better data (section 9), not from more epochs.
 
 ## 6. Confusion matrix
 
@@ -161,7 +164,7 @@ This is computed on the validation set. Each column is normalised by the true cl
   Ultralytics 8.4 builds this matrix at the validation confidence threshold (default **0.001**), not at a working threshold.
   Every faint, low-score crack fragment counts. At the app's threshold of 0.35 almost all of them disappear. The
   precision at the best-F1 threshold (0.77 for cracks on val) is the more useful number. Some of these "false
-  positives" are also real cracks that have no label, for example cracks in the pothole photos (see section 8).
+  positives" are also real cracks that have no label, for example cracks in the pothole photos (see section 9).
 
 ## 7. Exported model and speed
 
@@ -177,19 +180,71 @@ IoU between the two outputs was 0.93–0.999. On the 8th, `best.pt` found one we
 scored just below 0.25. The cause is padding: Ultralytics pads the image to a rectangle, while the static ONNX model
 pads to a 640 × 640 square.
 
-| Where | Runtime | Input | Speed |
-|---|---|---|---|
-| Kaggle Tesla T4 | PyTorch, FP16 | 640 | 14.9 ms per image → **66.9 FPS** (58.2 FPS including JPEG decode) |
-| Laptop, Intel Core i5-8350U (4 cores, 8 threads) | ONNX Runtime CPU | 640 | 286 ms → 3.5 FPS |
-| Same laptop | ONNX Runtime CPU | 416 | 108 ms → 9.3 FPS |
-| Samsung Galaxy A15 | browser (ONNX Runtime Web), measured with `/bench` | 320–640 | _to be measured after deployment_ |
+| Where | Runtime | Model | Input | Speed |
+|---|---|---|---|---|
+| Kaggle Tesla T4 | PyTorch, FP16 | YOLOv8s | 640 | 14.9 ms per image → **66.9 FPS** (58.2 FPS including JPEG decode) |
+| Kaggle Tesla T4 | PyTorch, FP16 | YOLOv8n | 640 | 11.3 ms per image → **88.5 FPS** (71.8 FPS including JPEG decode) |
+| Laptop, Intel Core i5-8350U (4 cores, 8 threads) | ONNX Runtime CPU | YOLOv8s | 640 | 265 ms → 3.8 FPS |
+| Same laptop | ONNX Runtime CPU | YOLOv8s | 416 | 102 ms → 9.8 FPS |
+| Same laptop | ONNX Runtime CPU | YOLOv8n | 640 | 98 ms → 10.2 FPS |
+| Same laptop | ONNX Runtime CPU | YOLOv8n | 416 | 44 ms → 23 FPS |
+| Same laptop | ONNX Runtime CPU | YOLOv8n | 320 | 28 ms → 35 FPS |
+| Samsung Galaxy A15 | browser (ONNX Runtime Web), measured with `/bench` | YOLOv8n | 320–640 | _to be measured after deployment_ |
 
-Laptop numbers are the median of 20 runs on a 1280 × 720 frame, including preprocessing and mask post-processing.
+Laptop numbers are the median of 20 runs on a 1280 × 720 frame, including preprocessing and mask post-processing, all
+measured in one session.
 
-The live server uses `y8s_640` for `/predict` and the cheaper `y8s_416` for streamed phone frames. The phone runs a
-YOLOv8n-seg model (trained the same way in a second run) because the `s` model is too slow for a mid-range phone GPU.
+The live server uses `y8s_640` (most accurate) for `/predict` and `y8n_416` (the cheapest export at ≥ 416 px, 44 ms
+on the laptop) for frames streamed from phones that cannot run a model themselves. The phone runs YOLOv8n-seg in the
+browser (section 8), because the `s` model is too slow for a mid-range phone GPU.
 
-## 8. Limitations
+## 8. Phone model: YOLOv8n-seg
+
+A second model was trained for on-device use in the phone's browser. It uses the same data, split, augmentations and
+hyperparameters as the main model; its [`args.yaml`](y8n_640/args.yaml) differs only in the model and run name. It has
+3.4 M parameters instead of 11.8 M, and its ONNX file is 14 MB instead of 47 MB.
+
+| Split | Class | Instances | Mask P | Mask R | **Mask mAP@50** | **Mask mAP@50-95** | Box mAP@50 | Box mAP@50-95 |
+|---|---|---|---|---|---|---|---|---|
+| **test** | pothole | 115 | 0.699 | 0.748 | **0.765** | **0.437** | 0.789 | 0.481 |
+| **test** | crack | 702 | 0.718 | 0.482 | **0.543** | **0.222** | 0.576 | 0.371 |
+| **test** | all | 817 | 0.708 | 0.615 | **0.654** | **0.330** | 0.682 | 0.426 |
+| val | pothole | 207 | 0.712 | 0.662 | 0.716 | 0.388 | 0.696 | 0.406 |
+| val | crack | 1 376 | 0.783 | 0.487 | 0.573 | 0.225 | 0.594 | 0.388 |
+| val | all | 1 583 | 0.747 | 0.574 | 0.645 | 0.307 | 0.645 | 0.397 |
+
+* **Almost as accurate as the main model.** Pothole mask mAP@50 is 0.04 lower (0.765 vs 0.806), crack is the same
+  (0.543 vs 0.537). With only 115 test potholes, a 0.04 difference is within the noise described in section 4.
+* **Training curves.** Validation mask mAP@50-95 rose until about epoch 50 and then stayed flat (mean 0.297 over epochs
+  50–59, 0.301 over epochs 81–100). The best epoch was **59** (val mask mAP@50 0.643, mAP@50-95 0.307), and `best.pt`
+  is from that epoch. Validation seg loss was lowest at epoch 60 (2.01) and ended at 2.05.
+* **Why training stopped.** As for the main model, it reached the fixed 100-epoch budget. Early stopping (patience 50)
+  would have needed 50 epochs without improvement after epoch 59, which is epoch 109.
+
+| Epoch | Train seg loss | Val seg loss | Val mask mAP@50 | Val mask mAP@50-95 |
+|---|---|---|---|---|
+| 1 | 3.16 | 2.83 | 0.255 | 0.093 |
+| 10 | 2.41 | 2.22 | 0.497 | 0.212 |
+| 30 | 2.18 | 2.08 | 0.610 | 0.287 |
+| **59** | 2.02 | 2.04 | **0.643** | **0.307** (best) |
+| 90 | 1.92 | 2.03 | 0.642 | 0.301 |
+| 100 | 1.70 | 2.05 | 0.636 | 0.302 |
+
+![results, YOLOv8n-seg](y8n_640/results.png)
+
+Kaggle installed a newer Ultralytics (8.4.244) for this run. That version saves its plots as `.svg` instead of `.png`,
+so the evaluation script, which then only looked for `.png`, did not copy them into the bundle. `results.png` above was
+redrawn from the run's `results.csv` with Ultralytics' own `plot_results`. The new `train/sem_loss` and `val/sem_loss`
+columns are always 0 for segmentation. The confusion matrices of this run exist only as `.svg` in the Kaggle output
+and are not in this folder; the main model's confusion matrix is in section 6.
+[`training/evaluate.py`](../training/evaluate.py) now copies both formats.
+
+**ONNX vs `best.pt` check** (same 8 Wikimedia photos as section 7, confidence 0.25): both gave the same detections on
+all 8 images (one image has none). Union-mask IoU between the two outputs was 0.96–0.998, except 0.88 on one image,
+where the confidences were 0.57 (ONNX) and 0.45. The weak pothole that the YOLOv8s ONNX export missed (section 7) is
+found by both YOLOv8n versions (0.46 and 0.48).
+
+## 9. Limitations
 
 * **Not much pothole data.** Only 566 training images (1 389 potholes) have pothole masks, against 2 733 for cracks.
   Most come from a single Roboflow dataset, so the model has seen a limited range of roads, lighting and camera angles.
@@ -214,15 +269,16 @@ YOLOv8n-seg model (trained the same way in a second run) because the `s` model i
   (0.35), a track that must be confirmed over 3 frames, and duplicate merging reduce false alarms, but shadows, manhole
   covers and road markings can still trigger them.
 
-## 9. How to reproduce
+## 10. How to reproduce
 
 ```bash
 pip install -r requirements.txt
 python -m data_prep.download --out raw          # reads the Roboflow key from ROBOFLOW_API_KEY
 python -m data_prep.build_dataset --raw raw --out datasets/road_damage   # convert, deduplicate, split 70/20/10
 python training/train.py --data datasets/road_damage/data.yaml --model yolov8s-seg.pt --name y8s_640
-python training/evaluate.py --run runs/seg/y8s_640 --data datasets/road_damage/data.yaml --out training_outputs
-python training/export.py --weights training_outputs/y8s_640/best.pt --imgsz 640 480 416 320   # ONNX for the app
+python training/evaluate.py --run runs/seg/y8s_640 --data datasets/road_damage/data.yaml --out training_outputs/y8s_640
+python training/export.py --weights training_outputs/y8s_640/best.pt --imgsz 640 416 --out app/static/models
+# phone model: the same three steps with --model yolov8n-seg.pt --name y8n_640, exported at 640 480 416 320
 ```
 
 The Kaggle notebook [`training/train_kaggle.ipynb`](../training/train_kaggle.ipynb) runs all of these steps in order.
