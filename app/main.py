@@ -12,6 +12,7 @@ import logging
 import time
 from contextlib import asynccontextmanager
 
+import cv2
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
@@ -37,14 +38,17 @@ DEFAULT_CLASSES = {"pothole": 0, "crack": 1}
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = SETTINGS
+    if s.cpu_threads > 0:
+        cv2.setNumThreads(s.cpu_threads)
+        log.info("ONNX Runtime and OpenCV limited to %d thread(s)", s.cpu_threads)
     app.state.model, app.state.fast_model, app.state.model_error = None, None, None
     if s.model_path and s.model_path.exists():
         try:
-            app.state.model = SegModel(s.model_path, s.conf, s.iou, s.max_det)
+            app.state.model = SegModel(s.model_path, s.conf, s.iou, s.max_det, s.cpu_threads)
             log.info("model loaded: %s", app.state.model.info())
             app.state.fast_model = app.state.model
             if s.fast_model_path and s.fast_model_path.exists() and s.fast_model_path != s.model_path:
-                app.state.fast_model = SegModel(s.fast_model_path, s.conf, s.iou, s.max_det)
+                app.state.fast_model = SegModel(s.fast_model_path, s.conf, s.iou, s.max_det, s.cpu_threads)
                 log.info("fast model for streamed live frames: %s", s.fast_model_path.name)
         except Exception as e:  # keep the dashboard up even if the model file is broken
             app.state.model_error = f"failed to load {s.model_path}: {e}"

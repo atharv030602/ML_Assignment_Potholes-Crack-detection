@@ -76,9 +76,11 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
 
 
 class SegModel:
-    def __init__(self, path: Path, conf: float = 0.35, iou: float = 0.5, max_det: int = 50):
+    def __init__(self, path: Path, conf: float = 0.35, iou: float = 0.5, max_det: int = 50, threads: int = 0):
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        if threads > 0:  # 0 = one thread per core. On a small CPU share, extra threads only fight for it.
+            opts.intra_op_num_threads, opts.inter_op_num_threads = threads, 1
         self.session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
         self.path = Path(path)
         self.conf, self.iou, self.max_det = conf, iou, max_det

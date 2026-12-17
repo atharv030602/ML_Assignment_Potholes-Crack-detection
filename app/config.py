@@ -61,6 +61,9 @@ class Settings:
     dedup_max_radius_m: float = 25.0
     blur: bool = True  # blur faces and number plates before a photo is stored
     admin_token: str | None = None
+    # Threads for ONNX Runtime and OpenCV. 0 = their default (all cores). Set 1 on a small CPU share such as
+    # Render's free 0.1 CPU, where the container still sees every host core and extra threads only slow things down.
+    cpu_threads: int = 0
 
 
 def load_settings() -> Settings:
@@ -83,4 +86,5 @@ def load_settings() -> Settings:
         dedup_max_radius_m=_env("DEDUP_MAX_RADIUS_M", 25.0, float),
         blur=_env("BLUR_PRIVACY", "1") not in ("0", "false", "no"),
         admin_token=os.environ.get("ADMIN_TOKEN") or None,
+        cpu_threads=_env("CPU_THREADS", 0, int),
     )

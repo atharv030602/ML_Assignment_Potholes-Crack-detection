@@ -1,5 +1,6 @@
-"""Deploy the server to a Hugging Face Space (Docker SDK, free CPU). Spaces are served over HTTPS, which phones
-require for the camera and GPS.
+"""Deploy the server to a Hugging Face Space (Docker SDK, CPU basic: 2 vCPU, 16 GB). Spaces are served over HTTPS,
+which phones require for the camera and GPS. Since 2026 Hugging Face only allows Docker Spaces on PRO accounts
+(creating one on a free account fails with 402); the free alternative is Render, see render.yaml.
 
     hf auth login                                  # once; paste a token with "write" access
     python deploy/deploy_hf.py --space roadwatch   # creates or updates https://<user>-roadwatch.hf.space

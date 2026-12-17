@@ -1,0 +1,19 @@
+# Render Blueprint: one free Docker web service. Render dashboard -> New -> Blueprint -> pick this repository.
+# The Docker build downloads the YOLOv8n-seg ONNX models from https://huggingface.co/atharvmitkari/roadwatch-models.
+# Free plan: 0.1 CPU / 512 MB, sleeps after 15 min without traffic (the first request then takes about a minute),
+# and the disk is not kept, so reports are lost when the service restarts.
+services:
+  - type: web
+    name: roadwatch
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ADMIN_TOKEN        # clears test reports (DELETE /api/reports); Render generates a random value
+        generateValue: true
+      - key: CPU_THREADS        # 0.1 CPU: one thread each for ONNX Runtime and OpenCV is fastest
+        value: "1"
+      - key: BLUR_PRIVACY       # the Haar cascades take 30-50 s per photo on 0.1 CPU; on a full CPU they take < 0.5 s
+        value: "0"

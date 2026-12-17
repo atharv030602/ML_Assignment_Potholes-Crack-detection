@@ -83,6 +83,7 @@ def draw_detections(bgr: np.ndarray, dets, severities: list[str] | None = None) 
 
 # --------------------------------------------------------------------------------------------- privacy blur
 _cascades: dict[str, cv2.CascadeClassifier] = {}
+_DETECT_SIDE = 960
 
 
 def _cascade(name: str) -> cv2.CascadeClassifier:
@@ -99,9 +100,13 @@ def blur_faces_and_plates(bgr: np.ndarray, protect_boxes=()) -> tuple[np.ndarray
     """
     if not hasattr(cv2, "CascadeClassifier"):  # OpenCV 5 moved Haar cascades out of the main package
         return bgr, 0
-    gray = cv2.equalizeHist(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY))
-    h, w = gray.shape
-    min_face = max(24, min(h, w) // 40)
+    h, w = bgr.shape[:2]
+    # The cascades run on a copy at most _DETECT_SIDE px, about 1.7x faster on a 1280 px photo. On sample photos it
+    # found the same faces as full size; 640 px was faster again but missed faces about 55 px tall.
+    s = min(1.0, _DETECT_SIDE / max(h, w))
+    small = cv2.resize(bgr, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA) if s < 1 else bgr
+    gray = cv2.equalizeHist(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
+    min_face = max(24, min(gray.shape) // 40)
     regions = []
     for name, kw in (
         ("haarcascade_frontalface_default.xml", dict(scaleFactor=1.1, minNeighbors=6, minSize=(min_face, min_face))),
@@ -109,7 +114,7 @@ def blur_faces_and_plates(bgr: np.ndarray, protect_boxes=()) -> tuple[np.ndarray
         ("haarcascade_russian_plate_number.xml", dict(scaleFactor=1.1, minNeighbors=5, minSize=(48, 14))),
     ):
         found = _cascade(name).detectMultiScale(gray, **kw)
-        regions.extend(tuple(int(v) for v in r) for r in (found if len(found) else []))
+        regions.extend(tuple(round(v / s) for v in r) for r in (found if len(found) else []))
 
     out, n = bgr.copy(), 0
     for x, y, rw, rh in regions:
