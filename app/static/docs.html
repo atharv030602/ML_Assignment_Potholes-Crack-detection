@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API · Road damage detection</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <link rel="stylesheet" href="/static/css/docs.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Road<span>Watch</span></div>
+    <nav class="nav">
+      <a href="/">Map</a>
+      <a href="/upload">Upload</a>
+      <a href="/live">Live camera</a>
+      <a href="/docs" class="wide active">API</a>
+    </nav>
+  </header>
+
+  <main class="page api">
+    <h1>API</h1>
+    <p class="lead">Send a road photo and get back every pothole and crack in it, with its mask, confidence and severity.
+      Add a GPS location and it goes on the map. Every endpoint below can be tried here: open it, press
+      <b>Try it out</b>, then <b>Execute</b>.</p>
+
+    <div class="quick">
+      <section class="card">
+        <h3><span class="step">1</span> Detect in a photo</h3>
+        <pre><code>curl -F file=@road.jpg \
+  <span class="origin"></span>/predict</code></pre>
+        <p>Masks come back as polygons, with class, confidence, severity and box.</p>
+      </section>
+      <section class="card">
+        <h3><span class="step">2</span> Put it on the map</h3>
+        <pre><code>curl -F file=@road.jpg \
+  -F lat=21.1458 -F lon=79.0882 \
+  -F report=true \
+  <span class="origin"></span>/predict</code></pre>
+        <p>The same defect reported again within 10 m (15 m for cracks) is merged, not added twice.</p>
+      </section>
+      <section class="card">
+        <h3><span class="step">3</span> Read the reports</h3>
+        <pre><code>curl <span class="origin"></span>/api/reports</code></pre>
+        <p>Also as <a href="/api/reports.geojson">GeoJSON</a>, or live as server-sent events from <code>/api/stream</code>.</p>
+      </section>
+    </div>
+
+    <div id="swagger" class="card swagger-card"><p class="note">Loading the API description…</p></div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script src="/static/js/docs.js"></script>
+</body>
+</html>

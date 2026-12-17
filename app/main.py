@@ -89,12 +89,15 @@ def _restore_data(repo_id: str, data_dir) -> DataMirror | None:
 
 app = FastAPI(
     title="Road damage detection API",
-    description="**[← Back to the map](/)** · [Live camera](/live) · [Upload a photo](/upload)\n\n"
-                "YOLOv8-seg pothole and crack segmentation, GPS reports with duplicate merging, live map updates.",
+    description="YOLOv8-seg pothole and crack segmentation, GPS reports with duplicate merging, live map updates.",
     version="1.0.0",
     lifespan=lifespan,
-    # Without this, opening each endpoint adds a browser history entry, so Back no longer leads to the map.
-    swagger_ui_parameters={"deepLinking": False},
+    docs_url=None,  # /docs is our own page (static/docs.html): site header, quick start, Swagger UI in the dark theme
+    openapi_tags=[
+        {"name": "detection", "description": "Find potholes and cracks in a photo"},
+        {"name": "reports", "description": "Defects on the map: one report per defect, later sightings merged in"},
+        {"name": "info", "description": "Server status, phone page settings, phone speed tests"},
+    ],
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -164,6 +167,11 @@ def _isolated_page(name: str) -> FileResponse:
     return response
 
 
+@app.get("/docs", include_in_schema=False)
+def docs_page():
+    return _page("docs.html")
+
+
 @app.get("/live", include_in_schema=False)
 def live_page():
     return _isolated_page("live.html")
@@ -175,7 +183,7 @@ def bench_page():
 
 
 # --------------------------------------------------------------------------------------------- info
-@app.get("/health", tags=["info"])
+@app.get("/health", tags=["info"], summary="Server and model status")
 def health(request: Request):
     model = request.app.state.model
     return {
@@ -189,7 +197,7 @@ def health(request: Request):
     }
 
 
-@app.get("/api/config", tags=["info"])
+@app.get("/api/config", tags=["info"], summary="Settings for the phone page")
 def config(request: Request):
     """Everything the phone page needs: classes, severity thresholds, dedup rule and the ONNX models it can load."""
     model = request.app.state.model
@@ -210,16 +218,34 @@ def config(request: Request):
 
 
 # --------------------------------------------------------------------------------------------- detection API
-@app.post("/predict", tags=["detection"])
+# A real response from the free server, shown on /docs (polygon shortened).
+PREDICT_EXAMPLE = {
+    "image": {"width": 204, "height": 148},
+    "model": "y8n_640.onnx",
+    "timing_ms": {"preprocess_ms": 5.4, "inference_ms": 1017.3, "postprocess_ms": 188.9},
+    "count": 1,
+    "detections": [{
+        "class_id": 0, "class": "pothole", "confidence": 0.8909, "severity": "severe", "area_frac": 0.3335,
+        "box": [16.2, 23.6, 199.6, 103.5], "polygons": [[[0.0784, 0.4797], [0.0784, 0.5405], [0.1029, 0.5676]]],
+    }],
+    "location": {"lat": 21.1458, "lon": 79.0882, "accuracy_m": 10.0, "source": "request"},
+}
+
+
+# Examples fill the form when "Try it out" is pressed on /docs; without them Swagger UI fills in the minimum values
+# (lat -90, lon -180, confidence 0.01).
+@app.post("/predict", tags=["detection"], summary="Detect potholes and cracks in a photo",
+          responses={200: {"content": {"application/json": {"example": PREDICT_EXAMPLE}}}})
 async def predict(
     request: Request,
     file: UploadFile = File(..., description="photo (JPEG / PNG / WebP)"),
-    lat: float | None = Form(None, ge=-90, le=90, description="latitude of the photo (optional)"),
-    lon: float | None = Form(None, ge=-180, le=180, description="longitude of the photo (optional)"),
-    accuracy: float | None = Form(None, ge=0, description="GPS accuracy in metres (optional)"),
+    lat: float | None = Form(None, ge=-90, le=90, examples=[21.1458],
+                             description="latitude of the photo (optional; clear it to use the photo's EXIF GPS)"),
+    lon: float | None = Form(None, ge=-180, le=180, examples=[79.0882], description="longitude of the photo (optional)"),
+    accuracy: float | None = Form(None, ge=0, examples=[10], description="GPS accuracy in metres (optional)"),
     report: bool = Form(False, description="also put the detections on the map (needs lat/lon or EXIF GPS)"),
     annotate: bool = Form(False, description="add the photo with masks drawn as base64 JPEG"),
-    conf: float | None = Form(None, ge=0.01, le=1, description="confidence threshold (default from server)"),
+    conf: float | None = Form(None, ge=0.01, le=1, examples=[0.35], description="confidence threshold (default 0.35)"),
     fast: bool = Form(False, description="use the small fast model (live frames streamed from a phone)"),
 ):
     """Detect potholes and cracks. Returns masks as polygons (normalised 0-1 x/y), confidence and severity."""
@@ -296,7 +322,7 @@ class ReportMeta(BaseModel):
                                               description="on-device detections; empty -> the server runs the model")
 
 
-@app.post("/api/reports", tags=["reports"])
+@app.post("/api/reports", tags=["reports"], summary="Report a defect from the live page")
 async def create_report(
     request: Request,
     photo: UploadFile = File(..., description="the camera frame (without overlay)"),
@@ -340,7 +366,7 @@ async def create_report(
     return {"server_time": time.time(), "results": results}
 
 
-@app.get("/api/reports", tags=["reports"])
+@app.get("/api/reports", tags=["reports"], summary="List all reports")
 def list_reports(request: Request, since: float | None = Query(None, description="only reports updated after this "
                                                                                   "Unix time"),
                  limit: int = Query(1000, ge=1, le=5000)):
@@ -348,7 +374,7 @@ def list_reports(request: Request, since: float | None = Query(None, description
     return {"server_time": time.time(), "reports": [public_report(r) for r in rows]}
 
 
-@app.get("/api/reports.geojson", tags=["reports"])
+@app.get("/api/reports.geojson", tags=["reports"], summary="All reports as GeoJSON")
 def reports_geojson(request: Request):
     """All reports as GeoJSON (open in QGIS / geojson.io for the road-test analysis)."""
     feats = []
@@ -359,7 +385,7 @@ def reports_geojson(request: Request):
     return {"type": "FeatureCollection", "features": feats}
 
 
-@app.get("/api/reports/{report_id}", tags=["reports"])
+@app.get("/api/reports/{report_id}", tags=["reports"], summary="One report")
 def get_report(request: Request, report_id: int):
     r = request.app.state.store.get_report(report_id)
     if not r:
@@ -367,12 +393,12 @@ def get_report(request: Request, report_id: int):
     return public_report(r)
 
 
-@app.get("/api/stats", tags=["reports"])
+@app.get("/api/stats", tags=["reports"], summary="Counts per type and severity")
 def stats(request: Request):
     return request.app.state.store.stats()
 
 
-@app.delete("/api/reports", tags=["reports"])
+@app.delete("/api/reports", tags=["reports"], summary="Delete all reports (admin token)")
 def clear_reports(request: Request, x_admin_token: str | None = Header(None)):
     """Remove all reports (e.g. before the road test). Needs the ADMIN_TOKEN set on the server."""
     if not SETTINGS.admin_token or x_admin_token != SETTINGS.admin_token:
@@ -390,7 +416,7 @@ class BenchResult(BaseModel):
     results: list[dict] = Field(max_length=40)
 
 
-@app.post("/api/bench", tags=["info"])
+@app.post("/api/bench", tags=["info"], summary="Save phone speed-test results")
 def save_bench(b: BenchResult, request: Request):
     """On-phone speed test results from /bench, kept for the training report (FPS per model / size / backend)."""
     entry = {"time": time.time(), **b.model_dump()}
@@ -400,14 +426,14 @@ def save_bench(b: BenchResult, request: Request):
     return {"saved": True}
 
 
-@app.get("/api/bench", tags=["info"])
+@app.get("/api/bench", tags=["info"], summary="Phone speed-test results")
 def list_bench():
     path = SETTINGS.data_dir / "bench.jsonl"
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line] if path.exists() else []
     return {"runs": rows}
 
 
-@app.get("/api/stream", tags=["reports"])
+@app.get("/api/stream", tags=["reports"], summary="Live updates (server-sent events)")
 async def stream(request: Request):
     """Server-Sent Events: ``report`` events (created / merged) as they happen; ``reset`` after a clear."""
     bus: EventBus = request.app.state.bus
