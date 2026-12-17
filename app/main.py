@@ -89,9 +89,12 @@ def _restore_data(repo_id: str, data_dir) -> DataMirror | None:
 
 app = FastAPI(
     title="Road damage detection API",
-    description="YOLOv8-seg pothole and crack segmentation, GPS reports with duplicate merging, live map updates.",
+    description="**[← Back to the map](/)** · [Live camera](/live) · [Upload a photo](/upload)\n\n"
+                "YOLOv8-seg pothole and crack segmentation, GPS reports with duplicate merging, live map updates.",
     version="1.0.0",
     lifespan=lifespan,
+    # Without this, opening each endpoint adds a browser history entry, so Back no longer leads to the map.
+    swagger_ui_parameters={"deepLinking": False},
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
