@@ -64,6 +64,8 @@ class Settings:
     # Threads for ONNX Runtime and OpenCV. 0 = their default (all cores). Set 1 on a small CPU share such as
     # Render's free 0.1 CPU, where the container still sees every host core and extra threads only slow things down.
     cpu_threads: int = 0
+    # Private Hugging Face dataset repo that keeps reports across restarts (see persist.py); None = local disk only.
+    hf_data_repo: str | None = None
 
 
 def load_settings() -> Settings:
@@ -87,4 +89,5 @@ def load_settings() -> Settings:
         blur=_env("BLUR_PRIVACY", "1") not in ("0", "false", "no"),
         admin_token=os.environ.get("ADMIN_TOKEN") or None,
         cpu_threads=_env("CPU_THREADS", 0, int),
+        hf_data_repo=os.environ.get("HF_DATA_REPO") or None,
     )

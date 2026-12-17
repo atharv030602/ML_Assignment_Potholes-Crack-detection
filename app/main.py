@@ -24,6 +24,7 @@ from .config import STATIC_DIR, load_settings, model_files
 from .detector import SegModel, detection_from_mask_png, detection_from_polygons
 from .events import EventBus
 from .images import decode_image, draw_detections, encode_jpeg
+from .persist import DataMirror
 from .reports import ReportService, public_report
 from .severity import Severity
 from .store import Store
@@ -57,12 +58,33 @@ async def lifespan(app: FastAPI):
         app.state.model_error = "no ONNX model found: put e.g. y8s_640.onnx in app/static/models or set MODEL_PATH"
         log.warning(app.state.model_error)
     app.state.severity = Severity(s.thresholds_path)
+    app.state.mirror = _restore_data(s.hf_data_repo, s.data_dir) if s.hf_data_repo else None
     app.state.store = Store(s.data_dir / "reports.sqlite3")
     app.state.reports = ReportService(app.state.store, app.state.severity, s, PHOTOS_DIR)
+    if app.state.mirror:
+        app.state.mirror.start(app.state.store.snapshot)
     app.state.bus = EventBus()
     app.state.started = time.time()
     yield
+    if app.state.mirror:
+        app.state.mirror.stop()
     app.state.store.close()
+
+
+def _restore_data(repo_id: str, data_dir) -> DataMirror | None:
+    """Load saved reports from the HF dataset repo. If that fails, run without it so the saved copy is not
+    overwritten by an empty database."""
+    for attempt in range(3):
+        try:
+            mirror = DataMirror(repo_id, data_dir)
+            n = mirror.restore()
+            log.info("reports restored from %s (%d photos)", repo_id, n)
+            return mirror
+        except Exception as e:
+            log.error("could not restore reports from %s (try %d of 3): %s", repo_id, attempt + 1, e)
+            time.sleep(3)
+    log.error("reports will NOT be saved to %s in this run", repo_id)
+    return None
 
 
 app = FastAPI(
@@ -96,7 +118,15 @@ async def _read_image(file: UploadFile):
         raise HTTPException(400, "not a readable image (JPEG, PNG or WebP expected)")
 
 
+def _saved(request: Request):
+    """Tell the HF backup (if any) that reports, photos or bench results changed."""
+    if request.app.state.mirror:
+        request.app.state.mirror.changed()
+
+
 def _publish(request: Request, results: list[dict]):
+    if any(r["status"] != "duplicate" for r in results):
+        _saved(request)
     for r in results:
         if r["status"] != "duplicate":
             request.app.state.bus.publish("report", r)
@@ -152,6 +182,7 @@ def health(request: Request):
         "fast_model": request.app.state.fast_model.path.name if request.app.state.fast_model else None,
         "uptime_s": round(time.time() - request.app.state.started),
         "dashboards_connected": request.app.state.bus.subscribers,
+        "backup": request.app.state.mirror.status() if request.app.state.mirror else None,
     }
 
 
@@ -344,6 +375,7 @@ def clear_reports(request: Request, x_admin_token: str | None = Header(None)):
     if not SETTINGS.admin_token or x_admin_token != SETTINGS.admin_token:
         raise HTTPException(403, "admin token required")
     n = request.app.state.reports.clear()
+    _saved(request)
     request.app.state.bus.publish("reset", {"deleted": n})
     return {"deleted": n}
 
@@ -356,11 +388,12 @@ class BenchResult(BaseModel):
 
 
 @app.post("/api/bench", tags=["info"])
-def save_bench(b: BenchResult):
+def save_bench(b: BenchResult, request: Request):
     """On-phone speed test results from /bench, kept for the training report (FPS per model / size / backend)."""
     entry = {"time": time.time(), **b.model_dump()}
     with open(SETTINGS.data_dir / "bench.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
+    _saved(request)
     return {"saved": True}
 
 

@@ -80,6 +80,15 @@ class Store:
         with self.lock:
             self.db.close()
 
+    def snapshot(self, path: Path):
+        """Write a consistent copy of the database to ``path`` while the server keeps running (for backups)."""
+        dst = sqlite3.connect(str(path))
+        try:
+            with self.lock:
+                self.db.backup(dst)
+        finally:
+            dst.close()
+
     # ------------------------------------------------------------------------------------------------ reads
     def get_report(self, report_id: int) -> dict | None:
         with self.lock:

@@ -7,3 +7,4 @@ onnxruntime>=1.18
 opencv-python-headless>=4.9,<5
 numpy>=1.26
 pillow>=10.0
+huggingface_hub>=0.26  # optional report backup to a HF dataset repo (HF_DATA_REPO)

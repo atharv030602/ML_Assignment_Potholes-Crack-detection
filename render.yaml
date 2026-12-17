@@ -1,7 +1,9 @@
 # Render Blueprint: one free Docker web service. Render dashboard -> New -> Blueprint -> pick this repository.
 # The Docker build downloads the YOLOv8n-seg ONNX models from https://huggingface.co/atharvmitkari/roadwatch-models.
-# Free plan: 0.1 CPU / 512 MB, sleeps after 15 min without traffic (the first request then takes about a minute),
-# and the disk is not kept, so reports are lost when the service restarts.
+# Free plan: 0.1 CPU / 512 MB, sleeps after 15 min without traffic (the first request then takes about a minute).
+# The disk is not kept between restarts, so reports, photos and phone speed tests are copied to the private HF dataset
+# repo HF_DATA_REPO and loaded back at start (app/persist.py). HF_TOKEN (write access to that repo only) is set by
+# hand in the Render dashboard -> Environment and is deliberately not listed here, so a Blueprint sync keeps it.
 services:
   - type: web
     name: roadwatch
@@ -21,3 +23,5 @@ services:
         value: "1"
       - key: BLUR_PRIVACY       # the Haar cascades take 30-50 s per photo on 0.1 CPU; on a full CPU they take < 0.5 s
         value: "0"
+      - key: HF_DATA_REPO       # private dataset repo that keeps reports across restarts
+        value: atharvmitkari/roadwatch-data
