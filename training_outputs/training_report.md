@@ -7,7 +7,7 @@
 | Trained on | Kaggle, 1 × NVIDIA Tesla T4 (16 GB), 100 epochs each: YOLOv8s in 95 min (Ultralytics 8.4.239), YOLOv8n in 65 min (8.4.244) |
 | **Test mask mAP@50** | **YOLOv8s: pothole 0.806, crack 0.537, all 0.672** · YOLOv8n: pothole 0.765, crack 0.543, all 0.654 |
 | Test mask mAP@50-95 | YOLOv8s: pothole 0.451, crack 0.222, all 0.337 · YOLOv8n: 0.437 / 0.222 / 0.330 |
-| Speed | T4 (PyTorch, 640 px): 66.9 FPS (s), 88.5 FPS (n). Laptop CPU (ONNX, 416 px): 9.8 FPS (s), 23 FPS (n) |
+| Speed | T4 (PyTorch, 640 px): 66.9 FPS (s), 88.5 FPS (n). Laptop CPU (ONNX, 416 px): 9.8 FPS (s), 23 FPS (n). Samsung Galaxy A15 browser (WebGPU, YOLOv8n 416 px): about 2.4 FPS |
 
 Sections 1–7 describe the main YOLOv8s-seg model, section 8 the YOLOv8n-seg phone model.
 
@@ -189,10 +189,18 @@ pads to a 640 × 640 square.
 | Same laptop | ONNX Runtime CPU | YOLOv8n | 640 | 98 ms → 10.2 FPS |
 | Same laptop | ONNX Runtime CPU | YOLOv8n | 416 | 44 ms → 23 FPS |
 | Same laptop | ONNX Runtime CPU | YOLOv8n | 320 | 28 ms → 35 FPS |
-| Samsung Galaxy A15 | browser (ONNX Runtime Web), measured with `/bench` | YOLOv8n | 320–640 | _to be measured after deployment_ |
+| Samsung Galaxy A15 | Chrome, ONNX Runtime Web, WebGPU | YOLOv8n | 416 | 0.9–2.4 FPS for the whole live page loop (camera frame, model, masks, tracker) |
 
 Laptop numbers are the median of 20 runs on a 1280 × 720 frame, including preprocessing and mask post-processing, all
-measured in one session.
+measured in one session. The A15 number is the frame rate the live page itself showed, indoors at night; it rose from
+0.9–2 FPS in the first try to about 2.4 FPS once WebGPU and the 416 px model were in use.
+
+**The A15 cannot reach 5 FPS on its own.** The live page measures its frame rate over the first 40 frames and, below
+5 FPS, switches to the next smaller export. Even so, this mid-range phone stays below the target. For such phones the
+live page can send frames to the server instead (settings → "Run the model on: the server"), where the fast model
+runs. Up to 3 frames are in flight at once, so the frame rate follows the server's speed rather than the network
+round trip. On the free Render server (0.1 CPU) one streamed frame takes about 1 s, so this mode gives only about
+1 FPS there; it needs a server with a full CPU, like the laptop above, where the fast model takes 44 ms per frame.
 
 The server picks its models from the exports it has. With all of them (laptop), it uses `y8s_640` (most accurate) for
 `/predict` and `y8n_416` (the cheapest export at ≥ 416 px, 44 ms on the laptop) for frames streamed from phones that
@@ -255,8 +263,12 @@ found by both YOLOv8n versions (0.46 and 0.48).
 * **The crack datasets are close-ups.** CRACK500 and DeepCrack are mostly taken from about 1 m above the pavement,
   looking straight down at a small patch with the crack filling the frame. A phone held while walking looks at the road
   at an angle from a few metres away, where cracks are thinner and further away. The test score for cracks (0.537)
-  therefore probably overstates performance on the real road. The road test in the README measures the real-world
-  result.
+  therefore probably overstates performance on the real road. A quick check confirms this: 5 photos of cracked roads
+  from Wikimedia Commons, taken from normal standing height, were sent to the deployed YOLOv8n model at confidence
+  0.25. It found cracks (0.40 and 0.28) only in the one close-up photo taken looking straight down; it found nothing in
+  3 photos, and in one it called a patch of broken surface a pothole (0.27). Potholes in similar web photos were found
+  with 0.69–0.89 confidence. In practice the phone should be tilted down so it looks at the road 1–2 m ahead. The road
+  test in the README measures the real-world result.
 * **Missing labels across datasets.** The pothole datasets do not label cracks, and the crack datasets do not label
   potholes. When the model correctly finds a crack next to a pothole, it is counted as a false positive and trained
   against. This pulls crack recall down and inflates the background column of the confusion matrix.
