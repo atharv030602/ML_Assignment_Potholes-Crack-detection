@@ -10,6 +10,10 @@ services:
     region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
+    buildFilter:                # redeploy only when the server changes, not for README / training files
+      paths:
+        - app/**
+        - Dockerfile
     envVars:
       - key: ADMIN_TOKEN        # clears test reports (DELETE /api/reports); Render generates a random value
         generateValue: true

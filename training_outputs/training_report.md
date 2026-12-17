@@ -194,9 +194,11 @@ pads to a 640 × 640 square.
 Laptop numbers are the median of 20 runs on a 1280 × 720 frame, including preprocessing and mask post-processing, all
 measured in one session.
 
-The live server uses `y8s_640` (most accurate) for `/predict` and `y8n_416` (the cheapest export at ≥ 416 px, 44 ms
-on the laptop) for frames streamed from phones that cannot run a model themselves. The phone runs YOLOv8n-seg in the
-browser (section 8), because the `s` model is too slow for a mid-range phone GPU.
+The server picks its models from the exports it has. With all of them (laptop), it uses `y8s_640` (most accurate) for
+`/predict` and `y8n_416` (the cheapest export at ≥ 416 px, 44 ms on the laptop) for frames streamed from phones that
+cannot run a model themselves. The free Render deployment (0.1 CPU, 512 MB) only gets the YOLOv8n-seg exports, so
+there `/predict` uses `y8n_640`: about 1.1 s of inference and 2 s per request in total, measured over the internet. The phone
+runs YOLOv8n-seg in the browser (section 8), because the `s` model is too slow for a mid-range phone GPU.
 
 ## 8. Phone model: YOLOv8n-seg
 
