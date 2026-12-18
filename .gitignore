@@ -37,3 +37,12 @@ app/static/models/*.onnx
 
 # Raw road-test captures (GPS route, people in photos): kept locally, summarised in road_test/README.md
 road_test/raw*/
+
+# Loose test photos and screenshots in the top folder (web images with unknown licences, chat screenshots)
+/*.jpg
+/*.jpeg
+/*.png
+/*.webp
+
+# Early build plan, superseded by README.md
+PLAN.md
