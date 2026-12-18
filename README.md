@@ -39,6 +39,9 @@ masks live. Each defect is reported once, with photo, GPS location and severity,
 | **`/bench`** | Speed test that runs every exported model on the phone with each available backend |
 | **`/admin`** | For the operator, with the server's admin token: every report with its photo, newest first. A wrong detection (a foot, a scooter, a shadow) can be taken off the map and put back. Removed reports stay listed and count as false alerts. With the token saved, map popups also get a remove button |
 
+Some pins on the live map are demo data: web photos of potholes placed at random spots in Nagpur, marked `upload`.
+They are listed, with credits, in [docs/demo_photo_credits.md](docs/demo_photo_credits.md).
+
 The camera and GPS only work over HTTPS. The live link is HTTPS; for a server on your own computer, see
 [Run it yourself](#run-it-yourself).
 
