@@ -40,14 +40,31 @@ function popupHtml(r) {
       <tr><td>GPS accuracy</td><td>${r.accuracy_m != null ? "±" + r.accuracy_m + " m" : "—"}</td></tr>
       <tr><td>Seen</td><td>${r.sightings}× <span style="color:var(--muted)">(merged into one report)</span></td></tr>
       <tr><td>Report #</td><td>${r.id} · ${esc(r.source || "")}${delivered >= 0 && delivered < 3600 ? ` · server got it ${delivered.toFixed(1)} s after capture` : ""}</td></tr>
-    </table></div>`;
+    </table>
+    ${localStorage.getItem(ADMIN_KEY) ? `<button class="btn ghost danger pop-remove" data-id="${r.id}">Wrong detection — remove from map</button>` : ""}
+    </div>`;
 }
 
 function visible(r) {
   return filters.type.has(r.type) && filters.sev.has(r.severity);
 }
 
+// Saved by the admin page on this device only; shows a "Remove from map" button in popups.
+const ADMIN_KEY = "roadwatch.admin";
+
+function drop(id) {
+  const m = markers.get(id);
+  if (m) { m.closePopup(); layer.removeLayer(m); }
+  markers.delete(id);
+  reports.delete(id);
+}
+
 function upsert(r, isNew = false) {
+  if (r.removed) { // removed by the admin while this page was disconnected
+    lastUpdate = Math.max(lastUpdate, r.updated_at);
+    drop(r.id);
+    return;
+  }
   reports.set(r.id, r);
   lastUpdate = Math.max(lastUpdate, r.updated_at);
   let m = markers.get(r.id);
@@ -139,6 +156,21 @@ document.addEventListener("click", (e) => {
 });
 lightbox.addEventListener("click", () => lightbox.classList.remove("show"));
 
+// Admin only: "Remove from map" in a popup (the token is checked by the server).
+document.getElementById("map").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".pop-remove");
+  if (!btn) return;
+  const id = Number(btn.dataset.id);
+  if (!confirm(`Remove report #${id} from the map? It is kept on the admin page and can be put back there.`)) return;
+  btn.disabled = true;
+  const res = await fetch(`/api/reports/${id}`, { method: "DELETE", headers: { "x-admin-token": localStorage.getItem(ADMIN_KEY) || "" } })
+    .catch(() => null);
+  if (res?.ok) { drop(id); renderStats(); renderFeed(); toast(`Report #${id} removed from the map`); return; }
+  btn.disabled = false;
+  if (res?.status === 403) { localStorage.removeItem(ADMIN_KEY); toast("Admin token not accepted — enter it again on /admin"); }
+  else toast("Could not remove the report, try again");
+});
+
 // ------------------------------------------------------------------------------------------ data
 async function load(since = null) {
   const url = since ? `/api/reports?since=${since}` : "/api/reports";
@@ -171,10 +203,18 @@ function connect() {
     renderFeed(r.id);
     const age = Date.now() / 1000 - r.captured_at;
     const ageText = age >= 0 && age < 3600 ? ` · on map ${age.toFixed(1)} s after capture` : "";
-    toast(isNew
-      ? `New <b>${esc(r.type)}</b> ${badge(r.severity)}${ageText}`
+    toast(status === "restored" ? `${esc(r.type)} #${r.id} put back on the map`
+      : isNew ? `New <b>${esc(r.type)}</b> ${badge(r.severity)}${ageText}`
       : `${esc(r.type)} #${r.id} seen again (${r.sightings}×) — merged, no duplicate pin`);
     if (follow && isNew) map.flyTo([r.lat, r.lon], Math.max(map.getZoom(), 17), { duration: 0.8 });
+  });
+  es.addEventListener("removed", (e) => {
+    const { id } = JSON.parse(e.data);
+    if (!reports.has(id)) return;
+    drop(id);
+    renderStats();
+    renderFeed();
+    toast(`Report #${id} removed from the map`);
   });
   es.addEventListener("reset", () => {
     layer.clearLayers(); reports.clear(); markers.clear(); lastUpdate = 0;

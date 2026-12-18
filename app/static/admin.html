@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin · Road damage detection</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Road<span>Watch</span></div>
+    <nav class="nav">
+      <a href="/">Map</a>
+      <a href="/upload">Upload</a>
+      <a href="/live">Live camera</a>
+      <a href="/docs" class="wide">API</a>
+      <a href="/admin" class="active">Admin</a>
+    </nav>
+  </header>
+
+  <main class="page">
+    <h1>Check reports</h1>
+    <p class="lead">Every report the server has, newest first. Take wrong detections (people, vehicles, shadows) off the
+      map. They stay listed here, can be put back, and still count as false alerts for the road test.</p>
+
+    <section class="card admin-login" id="login" hidden>
+      <form id="loginForm" class="row" style="margin-top:0">
+        <label for="token">Admin token</label>
+        <input type="password" id="token" autocomplete="current-password" required>
+        <button class="btn" type="submit">Open</button>
+      </form>
+      <div class="note">The token is the server's <code>ADMIN_TOKEN</code> setting (on Render: the service →
+        Environment). It is saved in this browser only, so this device can remove reports from the map.</div>
+      <div class="msg err" id="loginMsg"></div>
+    </section>
+
+    <section id="panel" hidden>
+      <div class="admin-bar">
+        <div class="filters" id="show">
+          <button class="chip on" data-v="all">All <b id="cAll">0</b></button>
+          <button class="chip" data-v="map">On the map <b id="cMap">0</b></button>
+          <button class="chip" data-v="removed">Removed <b id="cRemoved">0</b></button>
+        </div>
+        <div class="row" style="margin-top:0">
+          <button class="btn ghost" id="reload">Reload</button>
+          <button class="btn ghost" id="logout">Forget token on this device</button>
+        </div>
+      </div>
+      <ul class="admin-grid" id="grid"></ul>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="lightbox" id="lightbox"><img alt=""></div>
+
+  <script src="/static/js/common.js"></script>
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>

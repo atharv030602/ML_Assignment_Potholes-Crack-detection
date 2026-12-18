@@ -130,6 +130,11 @@ def _saved(request: Request):
         request.app.state.mirror.changed()
 
 
+def _require_admin(token: str | None):
+    if not SETTINGS.admin_token or token != SETTINGS.admin_token:
+        raise HTTPException(403, "admin token required")
+
+
 def _publish(request: Request, results: list[dict]):
     if any(r["status"] != "duplicate" for r in results):
         _saved(request)
@@ -170,6 +175,11 @@ def _isolated_page(name: str) -> FileResponse:
 @app.get("/docs", include_in_schema=False)
 def docs_page():
     return _page("docs.html")
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_page():
+    return _page("admin.html")
 
 
 @app.get("/live", include_in_schema=False)
@@ -370,7 +380,8 @@ async def create_report(
 def list_reports(request: Request, since: float | None = Query(None, description="only reports updated after this "
                                                                                   "Unix time"),
                  limit: int = Query(1000, ge=1, le=5000)):
-    rows = request.app.state.store.list_reports(since, limit)
+    # With ?since=, reports removed since then are included (flagged "removed") so open dashboards drop their pins.
+    rows = request.app.state.store.list_reports(since, limit, include_removed=since is not None)
     return {"server_time": time.time(), "reports": [public_report(r) for r in rows]}
 
 
@@ -388,7 +399,7 @@ def reports_geojson(request: Request):
 @app.get("/api/reports/{report_id}", tags=["reports"], summary="One report")
 def get_report(request: Request, report_id: int):
     r = request.app.state.store.get_report(report_id)
-    if not r:
+    if not r or r["removed_at"] is not None:
         raise HTTPException(404, "report not found")
     return public_report(r)
 
@@ -401,12 +412,46 @@ def stats(request: Request):
 @app.delete("/api/reports", tags=["reports"], summary="Delete all reports (admin token)")
 def clear_reports(request: Request, x_admin_token: str | None = Header(None)):
     """Remove all reports (e.g. before the road test). Needs the ADMIN_TOKEN set on the server."""
-    if not SETTINGS.admin_token or x_admin_token != SETTINGS.admin_token:
-        raise HTTPException(403, "admin token required")
+    _require_admin(x_admin_token)
     n = request.app.state.reports.clear()
     _saved(request)
     request.app.state.bus.publish("reset", {"deleted": n})
     return {"deleted": n}
+
+
+@app.delete("/api/reports/{report_id}", tags=["reports"], summary="Take a wrong report off the map (admin token)")
+def remove_report(request: Request, report_id: int, x_admin_token: str | None = Header(None)):
+    """For wrong detections. The report leaves the map, the stats and duplicate merging, but is kept: it can be put
+    back with /restore and still counts as a false alert in the road test."""
+    _require_admin(x_admin_token)
+    if not request.app.state.store.set_removed(report_id, True):
+        raise HTTPException(404, "report not found")
+    _saved(request)
+    request.app.state.bus.publish("removed", {"id": report_id})
+    return {"removed": report_id}
+
+
+@app.post("/api/reports/{report_id}/restore", tags=["reports"], summary="Put a removed report back (admin token)")
+def restore_report(request: Request, report_id: int, x_admin_token: str | None = Header(None)):
+    _require_admin(x_admin_token)
+    if not request.app.state.store.set_removed(report_id, False):
+        raise HTTPException(404, "report not found")
+    _saved(request)
+    rep = public_report(request.app.state.store.get_report(report_id))
+    request.app.state.bus.publish("report", {"status": "restored", "report": rep})
+    return rep
+
+
+@app.get("/api/admin/reports", tags=["reports"], summary="All reports, also removed ones (admin token)")
+def admin_reports(request: Request, x_admin_token: str | None = Header(None)):
+    _require_admin(x_admin_token)
+    rows = request.app.state.store.list_reports(limit=100_000, include_removed=True)
+    out = []
+    for r in rows:
+        p = public_report(r)
+        p["device"] = r.get("device")
+        out.append(p)
+    return {"server_time": time.time(), "reports": out}
 
 
 class BenchResult(BaseModel):

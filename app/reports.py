@@ -31,6 +31,7 @@ def public_report(r: dict) -> dict:
         "severity": r["severity"],
         "confidence": round(r["confidence"], 3),
         "area_frac": round(r["area_frac"], 5),
+        "removed": r.get("removed_at") is not None,
         "lat": round(r["lat"], 7),
         "lon": round(r["lon"], 7),
         "accuracy_m": None if r["accuracy"] is None else round(r["accuracy"], 1),

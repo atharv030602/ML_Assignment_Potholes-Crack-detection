@@ -2,6 +2,9 @@
 
 A *sighting* is every time a phone or upload reports a defect. Sightings of the same defect are merged into one
 *report*, which is what the map shows. Keeping both lets the road test show e.g. "41 sightings -> 7 reports".
+
+A report marked wrong by the admin gets ``removed_at``: it leaves the map, the stats and duplicate merging, but stays
+in the database so it can be put back and counted as a false alert in the road test.
 """
 
 from __future__ import annotations
@@ -32,7 +35,8 @@ CREATE TABLE IF NOT EXISTS reports (
     sightings    INTEGER NOT NULL DEFAULT 1,
     source       TEXT,
     device       TEXT,
-    blurred      INTEGER NOT NULL DEFAULT 0
+    blurred      INTEGER NOT NULL DEFAULT 0,
+    removed_at   REAL        -- set when the admin removes a wrong detection from the map
 );
 CREATE INDEX IF NOT EXISTS idx_reports_cls_lat ON reports (cls, lat);
 CREATE INDEX IF NOT EXISTS idx_reports_updated ON reports (updated_at);
@@ -59,7 +63,7 @@ CREATE TABLE IF NOT EXISTS sightings (
 
 REPORT_COLUMNS = (
     "id, cls, severity, confidence, area_frac, lat, lon, accuracy, pos_weight, photo, photo_raw, captured_at, "
-    "created_at, updated_at, sightings, source, device, blurred"
+    "created_at, updated_at, sightings, source, device, blurred, removed_at"
 )
 
 
@@ -74,6 +78,9 @@ class Store:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.executescript(SCHEMA)
+            cols = {r["name"] for r in self.db.execute("PRAGMA table_info(reports)")}
+            if "removed_at" not in cols:  # database saved by an older version
+                self.db.execute("ALTER TABLE reports ADD COLUMN removed_at REAL")
             self.db.commit()
 
     def close(self):
@@ -95,11 +102,15 @@ class Store:
             row = self.db.execute(f"SELECT {REPORT_COLUMNS} FROM reports WHERE id = ?", (report_id,)).fetchone()
         return dict(row) if row else None
 
-    def list_reports(self, since: float | None = None, limit: int = 1000) -> list[dict]:
-        q, args = f"SELECT {REPORT_COLUMNS} FROM reports", []
+    def list_reports(self, since: float | None = None, limit: int = 1000, include_removed: bool = False) -> list[dict]:
+        q, where, args = f"SELECT {REPORT_COLUMNS} FROM reports", [], []
         if since is not None:
-            q += " WHERE updated_at > ?"
+            where.append("updated_at > ?")
             args.append(since)
+        if not include_removed:
+            where.append("removed_at IS NULL")
+        if where:
+            q += " WHERE " + " AND ".join(where)
         q += " ORDER BY updated_at DESC LIMIT ?"
         args.append(limit)
         with self.lock:
@@ -109,7 +120,8 @@ class Store:
         lat0, lat1, lon0, lon1 = bbox(lat, lon, radius_m)
         with self.lock:
             rows = self.db.execute(
-                f"SELECT {REPORT_COLUMNS} FROM reports WHERE cls = ? AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
+                f"SELECT {REPORT_COLUMNS} FROM reports WHERE cls = ? AND removed_at IS NULL "
+                "AND lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?",
                 (cls, lat0, lat1, lon0, lon1),
             ).fetchall()
         best = None
@@ -128,9 +140,12 @@ class Store:
 
     def stats(self) -> dict:
         with self.lock:
-            by = self.db.execute("SELECT cls, severity, COUNT(*) n FROM reports GROUP BY cls, severity").fetchall()
+            by = self.db.execute("SELECT cls, severity, COUNT(*) n FROM reports WHERE removed_at IS NULL "
+                                 "GROUP BY cls, severity").fetchall()
+            removed = self.db.execute("SELECT COUNT(*) FROM reports WHERE removed_at IS NOT NULL").fetchone()[0]
             sight = self.db.execute("SELECT status, COUNT(*) n FROM sightings GROUP BY status").fetchall()
-        out = {"reports": 0, "by_type": {}, "by_severity": {}, "sightings": {r["status"]: r["n"] for r in sight}}
+        out = {"reports": 0, "by_type": {}, "by_severity": {}, "removed": removed,
+               "sightings": {r["status"]: r["n"] for r in sight}}
         for r in by:
             out["reports"] += r["n"]
             out["by_type"][r["cls"]] = out["by_type"].get(r["cls"], 0) + r["n"]
@@ -159,6 +174,15 @@ class Store:
         with self.lock:
             self.db.execute(f"UPDATE reports SET {cols} WHERE id = ?", (*fields.values(), report_id))
             self.db.commit()
+
+    def set_removed(self, report_id: int, removed: bool) -> bool:
+        """Take a report off the map (wrong detection) or put it back. Returns False if there is no such report."""
+        now = time.time()
+        with self.lock:
+            cur = self.db.execute("UPDATE reports SET removed_at = ?, updated_at = ? WHERE id = ?",
+                                  (now if removed else None, now, report_id))
+            self.db.commit()
+            return cur.rowcount > 0
 
     def add_sighting(self, **f):
         with self.lock:

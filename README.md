@@ -37,6 +37,7 @@ masks live. Each defect is reported once, with photo, GPS location and severity,
 | **`/upload`** | Upload a road photo. The masks, confidence and severity are drawn on it. Tick "report" to put it on the map, with the phone's location, typed coordinates, or the GPS stored in the photo |
 | **`/docs`** | Interactive API documentation (`/predict` and the report endpoints) |
 | **`/bench`** | Speed test that runs every exported model on the phone with each available backend |
+| **`/admin`** | For the operator, with the server's admin token: every report with its photo, newest first. A wrong detection (a foot, a scooter, a shadow) can be taken off the map and put back. Removed reports stay listed and count as false alerts. With the token saved, map popups also get a remove button |
 
 The camera and GPS only work over HTTPS. The live link is HTTPS; for a server on your own computer, see
 [Run it yourself](#run-it-yourself).
@@ -100,6 +101,8 @@ reported once, and later sightings are merged into that report. There are two la
   and not counted twice.
 * The search for a nearby report and the insert happen under one lock, so two phones reporting the same pothole at
   the same moment still create one report.
+* Reports removed as wrong detections on `/admin` are ignored when merging, so a real pothole at the same spot still
+  gets its own report.
 
 `/api/config` returns the radii in use.
 
@@ -170,7 +173,10 @@ already received).
 | `GET /api/reports.geojson` | all reports as GeoJSON, e.g. for QGIS or geojson.io |
 | `GET /api/stream` | server-sent events: `report` for every new or changed report |
 | `GET /api/stats` | counts per type and severity |
-| `DELETE /api/reports` | delete all reports; needs the header `x-admin-token` set to `ADMIN_TOKEN` |
+| `DELETE /api/reports/{id}` | take a wrong report off the map (kept, can be restored); admin token |
+| `POST /api/reports/{id}/restore` | put a removed report back on the map; admin token |
+| `GET /api/admin/reports` | all reports including removed ones; admin token |
+| `DELETE /api/reports` | delete all reports and photos; needs the header `x-admin-token` set to `ADMIN_TOKEN` |
 | `GET /health` | model loaded, uptime, backup status |
 
 ## Run it yourself

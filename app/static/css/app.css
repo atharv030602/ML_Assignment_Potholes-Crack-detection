@@ -110,6 +110,9 @@ button, input, select { font: inherit; }
 .pop td { padding: 3px 0; border-bottom: 1px solid var(--line); }
 .pop td:first-child { color: var(--muted); width: 42%; }
 .pop .mono { font-family: ui-monospace, Consolas, monospace; }
+.pop .pop-remove { width: 100%; margin-top: 10px; }
+.btn.ghost.danger { color: #ff7b7b; border-color: rgba(229, 56, 59, .6); }
+.btn.ghost.danger:hover { background: rgba(229, 56, 59, .12); }
 
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px); opacity: 0;
@@ -163,6 +166,25 @@ table.dets td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
 .msg { margin-top: 10px; font-size: 14px; }
 .msg.err { color: #ff7b7b; }
 .msg.ok { color: var(--accent); }
+
+/* ------------------------------------------------------------------ admin page */
+.admin-login { max-width: 640px; }
+.admin-login input[type=password] {
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 6px 8px; width: 260px;
+}
+.admin-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.admin-bar .filters { margin-top: 0; }
+.admin-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.admin-grid li { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+.admin-grid li.removed { opacity: .55; border-style: dashed; }
+.admin-grid li.empty { grid-column: 1 / -1; display: block; border: 0; background: none; }
+.admin-grid img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; cursor: zoom-in; background: var(--panel-2); }
+.admin-grid .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.admin-grid .t { font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.admin-grid .m { color: var(--muted); font-size: 13px; }
+.admin-grid .act { margin-top: auto; width: 100%; }
+.admin-grid .body .m:last-of-type { margin-bottom: 8px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--muted); color: var(--muted); font-weight: 500; }
 
 /* ------------------------------------------------------------------ phone screens */
 @media (max-width: 820px) {
