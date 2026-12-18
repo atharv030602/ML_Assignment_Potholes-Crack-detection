@@ -8,7 +8,7 @@ class YoloSeg {
     this.session = session;
     this.imgsz = opts.imgsz;
     this.names = opts.names;
-    this.conf = opts.conf ?? 0.35;
+    this.conf = opts.conf ?? 0.35; // a number (every class) or { pothole: 0.35, crack: 0.25 }
     this.iou = opts.iou ?? 0.5;
     this.maxDet = opts.maxDet ?? 30;
     this.backend = opts.backend;
@@ -87,6 +87,8 @@ class YoloSeg {
     const [, nm, mh, mw] = qdims;
     const nc = C - 4 - nm;
     const S = this.imgsz;
+    const thr = Array.from({ length: nc }, (_, c) =>
+      typeof this.conf === "number" ? this.conf : this.conf[this.names[c]] ?? 0.35);
     const cand = [];
     for (let n = 0; n < N; n++) {
       let best = 0, cls = 0;
@@ -94,7 +96,7 @@ class YoloSeg {
         const s = p[(4 + c) * N + n];
         if (s > best) { best = s; cls = c; }
       }
-      if (best < this.conf) continue;
+      if (best < thr[cls]) continue;
       const cx = p[n], cy = p[N + n], w = p[2 * N + n], h = p[3 * N + n];
       cand.push({ n, cls, score: best, x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 });
     }

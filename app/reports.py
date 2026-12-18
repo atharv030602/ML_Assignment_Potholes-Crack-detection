@@ -74,18 +74,22 @@ class ReportService:
         source: str = "api",
         device: str | None = None,
     ) -> list[dict]:
-        """File one report per defect type in the frame (the largest instance decides the severity).
+        """File one report per defect type in the frame.
 
-        Returns one result per type: ``{"status": "created" | "merged" | "duplicate", "report": {...}}``.
+        Severity and area: the largest pothole; for cracks, all cracks in the frame together (see severity.py). The
+        confidence is the largest instance's. Returns one result per type:
+        ``{"status": "created" | "merged" | "duplicate", "report": {...}}``.
         """
         if not dets:
             return []
         captured_at = captured_at or time.time()
-        severities = [self.severity.classify(d.name, d.area_frac) for d in dets]
-        primary: dict[str, tuple[Detection, str]] = {}
-        for d, s in zip(dets, severities):
+        severities = self.severity.for_frame(dets)
+        areas = self.severity.class_areas(dets)
+        primary: dict[str, tuple[Detection, str, float]] = {}
+        for d in dets:
             if d.name not in primary or d.area_frac > primary[d.name][0].area_frac:
-                primary[d.name] = (d, s)
+                area = areas[d.name]
+                primary[d.name] = (d, self.severity.classify(d.name, area), area)
 
         results, todo = [], {}
         for cls, ds in primary.items():
@@ -101,13 +105,13 @@ class ReportService:
         w_new = 1.0 / max(accuracy or 10.0, 3.0) ** 2  # inverse-variance weight of this GPS fix
 
         with self.store.lock:  # find-then-insert must be atomic, or two phones could create the same pothole twice
-            for cls, (d, sev) in todo.items():
+            for cls, (d, sev, area) in todo.items():
                 radius = dedup_radius(self.settings.dedup_radius_m.get(cls, 10.0), accuracy,
                                       self.settings.dedup_max_radius_m)
                 near = self.store.find_nearest(cls, lat, lon, radius)
                 if near is None:
                     rid = self.store.insert_report(
-                        cls=cls, severity=sev, confidence=d.confidence, area_frac=d.area_frac, lat=lat, lon=lon,
+                        cls=cls, severity=sev, confidence=d.confidence, area_frac=area, lat=lat, lon=lon,
                         accuracy=accuracy, pos_weight=w_new, photo=photo, photo_raw=photo_raw,
                         captured_at=captured_at, source=source, device=device, blurred=n_blurred,
                     )
@@ -127,12 +131,12 @@ class ReportService:
                     worse = RANK[sev] > RANK[rep["severity"]]
                     clearer = RANK[sev] == RANK[rep["severity"]] and d.confidence > rep["confidence"] + 0.05
                     if worse or clearer:  # keep the photo that best shows the damage
-                        upd.update(severity=sev, confidence=d.confidence, area_frac=d.area_frac, photo=photo,
+                        upd.update(severity=sev, confidence=d.confidence, area_frac=area, photo=photo,
                                    photo_raw=photo_raw, blurred=n_blurred)
                     self.store.update_report(rid, **upd)
                 self.store.add_sighting(
                     client_id=client_id, report_id=rid, cls=cls, severity=sev, confidence=d.confidence,
-                    area_frac=d.area_frac, lat=lat, lon=lon, accuracy=accuracy, captured_at=captured_at,
+                    area_frac=area, lat=lat, lon=lon, accuracy=accuracy, captured_at=captured_at,
                     status=status, distance_m=None if dist is None else round(dist, 2), source=source,
                 )
                 results.append({

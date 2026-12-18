@@ -32,7 +32,7 @@ function popupHtml(r) {
     <h3>${esc(r.type)} ${badge(r.severity)}</h3>
     <table>
       <tr><td>Type</td><td style="text-transform:capitalize">${esc(r.type)}</td></tr>
-      <tr><td>Severity</td><td>${esc(r.severity)} <span style="color:var(--muted)">(mask ${(r.area_frac * 100).toFixed(1)}% of frame)</span></td></tr>
+      <tr><td>Severity</td><td>${esc(r.severity)} <span style="color:var(--muted)">(${r.type === "crack" ? "all cracks" : "mask"} ${(r.area_frac * 100).toFixed(1)}% of frame)</span></td></tr>
       <tr><td>Confidence</td><td>${(r.confidence * 100).toFixed(0)}%</td></tr>
       <tr><td>Time</td><td>${fmtTime(r.captured_at)}</td></tr>
       <tr><td>Latitude</td><td class="mono">${r.lat.toFixed(6)}</td></tr>

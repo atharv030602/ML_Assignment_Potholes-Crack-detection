@@ -1,8 +1,13 @@
 """Severity from mask size.
 
-severity = mask area / frame area of the largest instance, compared with per-class thresholds. The thresholds are the
-tertiles (33rd / 67th percentile) of instance areas in the *training split*, written by ``data_prep.build_dataset``
-to ``app/severity_thresholds.json``: a third of training potholes are minor, a third moderate, a third severe.
+severity = mask area / frame area, compared with per-class thresholds. The thresholds are the tertiles (33rd / 67th
+percentile) of instance areas in the *training split*, written by ``data_prep.build_dataset`` to
+``app/severity_thresholds.json``: a third of training potholes are minor, a third moderate, a third severe.
+
+Which area counts:
+* **pothole**: each pothole on its own (a report takes the largest one). One deep hole is what damages a wheel.
+* **crack**: all cracks in the frame together (the union of their masks, so overlapping pieces of one crack are not
+  counted twice). A web of many small cracks is one badly damaged patch of road, even if no single crack is large.
 """
 
 from __future__ import annotations
@@ -10,8 +15,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
+
 LEVELS = ("minor", "moderate", "severe")
 RANK = {name: i for i, name in enumerate(LEVELS)}
+COMBINED = ("crack",)  # classes whose severity uses all instances in the frame together
 
 # Used only until the thresholds file from the training run is present.
 DEFAULTS = {
@@ -40,6 +48,28 @@ class Severity:
             return "moderate"
         return "severe"
 
+    def class_areas(self, dets) -> dict[str, float]:
+        """Area (share of the frame) that decides each class's severity: the union of all crack masks, the largest
+        pothole mask."""
+        areas = {}
+        for name in dict.fromkeys(d.name for d in dets):
+            same = [d for d in dets if d.name == name]
+            if name in COMBINED and len(same) > 1:
+                union = np.zeros(same[0].mask.shape, bool)
+                for d in same:
+                    union |= d.mask.astype(bool)
+                areas[name] = float(union.mean())
+            else:
+                areas[name] = max(d.area_frac for d in same)
+        return areas
+
+    def for_frame(self, dets) -> list[str]:
+        """Severity of each detection: a pothole by its own mask, a crack by all cracks in the frame together."""
+        areas = self.class_areas(dets)
+        return [self.classify(d.name, areas[d.name] if d.name in COMBINED else d.area_frac) for d in dets]
+
     def info(self) -> dict:
         return {"levels": list(LEVELS), "thresholds": self.thresholds, "source": self.source,
-                "rule": "area of the largest mask / frame area; minor <= minor_max < moderate <= moderate_max < severe"}
+                "combined": list(COMBINED),
+                "rule": "mask area / frame area: each pothole on its own; all cracks in the frame together (union of "
+                        "their masks). minor <= minor_max < moderate <= moderate_max < severe"}

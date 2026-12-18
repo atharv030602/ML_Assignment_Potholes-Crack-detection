@@ -45,11 +45,11 @@ async def lifespan(app: FastAPI):
     app.state.model, app.state.fast_model, app.state.model_error = None, None, None
     if s.model_path and s.model_path.exists():
         try:
-            app.state.model = SegModel(s.model_path, s.conf, s.iou, s.max_det, s.cpu_threads)
+            app.state.model = SegModel(s.model_path, s.class_conf, s.iou, s.max_det, s.cpu_threads)
             log.info("model loaded: %s", app.state.model.info())
             app.state.fast_model = app.state.model
             if s.fast_model_path and s.fast_model_path.exists() and s.fast_model_path != s.model_path:
-                app.state.fast_model = SegModel(s.fast_model_path, s.conf, s.iou, s.max_det, s.cpu_threads)
+                app.state.fast_model = SegModel(s.fast_model_path, s.class_conf, s.iou, s.max_det, s.cpu_threads)
                 log.info("fast model for streamed live frames: %s", s.fast_model_path.name)
         except Exception as e:  # keep the dashboard up even if the model file is broken
             app.state.model_error = f"failed to load {s.model_path}: {e}"
@@ -233,11 +233,13 @@ PREDICT_EXAMPLE = {
     "image": {"width": 204, "height": 148},
     "model": "y8n_640.onnx",
     "timing_ms": {"preprocess_ms": 5.4, "inference_ms": 1017.3, "postprocess_ms": 188.9},
+    "conf_thresholds": {"pothole": 0.35, "crack": 0.25},
     "count": 1,
     "detections": [{
         "class_id": 0, "class": "pothole", "confidence": 0.8909, "severity": "severe", "area_frac": 0.3335,
         "box": [16.2, 23.6, 199.6, 103.5], "polygons": [[[0.0784, 0.4797], [0.0784, 0.5405], [0.1029, 0.5676]]],
     }],
+    "by_type": {"pothole": {"count": 1, "area_frac": 0.3335, "severity": "severe"}},
     "location": {"lat": 21.1458, "lon": 79.0882, "accuracy_m": 10.0, "source": "request"},
 }
 
@@ -255,19 +257,33 @@ async def predict(
     accuracy: float | None = Form(None, ge=0, examples=[10], description="GPS accuracy in metres (optional)"),
     report: bool = Form(False, description="also put the detections on the map (needs lat/lon or EXIF GPS)"),
     annotate: bool = Form(False, description="add the photo with masks drawn as base64 JPEG"),
-    conf: float | None = Form(None, ge=0.01, le=1, examples=[0.35], description="confidence threshold (default 0.35)"),
+    conf: float | None = Form(None, ge=0.01, le=1, examples=[0.35],
+                              description="confidence threshold for every class (empty: 0.35 for potholes, 0.25 for "
+                                          "cracks)"),
+    crack_conf: float | None = Form(None, ge=0.01, le=1, examples=[0.25],
+                                    description="confidence threshold for cracks only (overrides conf for cracks)"),
     fast: bool = Form(False, description="use the small fast model (live frames streamed from a phone)"),
 ):
-    """Detect potholes and cracks. Returns masks as polygons (normalised 0-1 x/y), confidence and severity."""
+    """Detect potholes and cracks. Returns masks as polygons (normalised 0-1 x/y), confidence and severity.
+
+    Severity: a pothole by its own mask; cracks by all cracks in the photo together (``by_type``)."""
     if (lat is None) != (lon is None):
         raise HTTPException(422, "give both lat and lon, or neither")
     model = _model(request, fast)
     bgr, (ow, oh), exif_gps = await _read_image(file)
-    dets, timing = await run_in_threadpool(model.predict, bgr, conf)
+    thresholds = model.thresholds(conf)
+    if crack_conf is not None:
+        thresholds["crack"] = crack_conf
+    dets, timing = await run_in_threadpool(model.predict, bgr, thresholds)
     h, w = bgr.shape[:2]
     sx, sy = ow / w, oh / h
     severity = request.app.state.severity
-    severities = [severity.classify(d.name, d.area_frac) for d in dets]
+    severities = severity.for_frame(dets)
+    by_type = {
+        cls: {"count": sum(d.name == cls for d in dets), "area_frac": round(area, 5),
+              "severity": severity.classify(cls, area)}
+        for cls, area in severity.class_areas(dets).items()
+    }
 
     location = None
     if lat is not None:
@@ -279,6 +295,7 @@ async def predict(
         "image": {"width": ow, "height": oh},
         "model": model.path.name,
         "timing_ms": timing,
+        "conf_thresholds": thresholds,
         "count": len(dets),
         "detections": [
             {
@@ -293,6 +310,7 @@ async def predict(
             }
             for d, sev in zip(dets, severities)
         ],
+        "by_type": by_type,
         "location": location,
     }
     if report:

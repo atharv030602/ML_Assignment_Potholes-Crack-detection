@@ -52,6 +52,24 @@ function severityOf(name, area) {
   return area <= t.minor_max ? "minor" : area <= t.moderate_max ? "moderate" : "severe";
 }
 
+// Same rule as app/severity.py: a pothole by its own mask, cracks by all cracks in the frame together (union of
+// their masks, which all cover the whole frame at the same resolution).
+function setSeverities(dets) {
+  const combined = S.cfg?.severity?.combined || ["crack"];
+  const areas = {};
+  for (const name of combined) {
+    const same = dets.filter((d) => d.name === name);
+    if (same.length < 2) continue;
+    let on = 0;
+    for (let i = 0, n = same[0].mask.length; i < n; i++) if (same.some((d) => d.mask[i])) on++;
+    areas[name] = on / same[0].mask.length;
+  }
+  for (const d of dets) d.severity = severityOf(d.name, areas[d.name] ?? d.areaFrac);
+}
+
+// Confidence thresholds from the two sliders.
+const thresholds = () => ({ pothole: Number($("conf").value), crack: Number($("confCrack").value) });
+
 // ------------------------------------------------------------------------------------------ offline queue
 // Reports that could not be sent (no network, server down) wait in IndexedDB and are retried. The server ignores
 // a client_id it has already stored, so a retry can never create a second report.
@@ -285,6 +303,7 @@ async function predictOnServer(bitmap, vw, vh) {
   const fd = new FormData();
   fd.append("file", await toJpeg(small, 0.7), "frame.jpg");
   fd.append("conf", $("conf").value);
+  fd.append("crack_conf", $("confCrack").value);
   fd.append("fast", "true");
   const res = await fetch("/predict", { method: "POST", body: fd });
   if (!res.ok) throw new Error(`server ${res.status}`);
@@ -387,7 +406,7 @@ function show(dets, source, vw, vh) {
     fctx.drawImage(source, 0, 0, vw, vh);
   }
   if (S.inferMs.length > 300) S.inferMs.shift();
-  for (const d of dets) d.severity = severityOf(d.name, d.areaFrac);
+  setSeverities(dets);
   draw(dets, vw, vh);
   if ($("autoReport").checked) track(dets, vw, vh);
   const now = performance.now();
@@ -452,7 +471,7 @@ async function loadPhoneModel(m) {
   $("go").disabled = true;
   try {
     const previous = S.model;
-    S.model = await YoloSeg.create(m.url, { imgsz: m.imgsz, names: S.cfg.classes, conf: Number($("conf").value) });
+    S.model = await YoloSeg.create(m.url, { imgsz: m.imgsz, names: S.cfg.classes, conf: thresholds() });
     previous?.release();
     S.modelInfo = m;
     S.mode = "phone";
@@ -533,10 +552,12 @@ $("go").addEventListener("click", start);
 $("toggle").addEventListener("click", () => (S.running ? stop() : start()));
 $("settingsBtn").addEventListener("click", () => $("settings").classList.add("show"));
 $("closeSettings").addEventListener("click", () => $("settings").classList.remove("show"));
-$("conf").addEventListener("input", () => {
-  $("confVal").textContent = Number($("conf").value).toFixed(2);
-  if (S.model) S.model.conf = Number($("conf").value);
-});
+for (const id of ["conf", "confCrack"]) {
+  $(id).addEventListener("input", () => {
+    $(id + "Val").textContent = Number($(id).value).toFixed(2);
+    if (S.model) S.model.conf = thresholds();
+  });
+}
 $("modelSel").addEventListener("change", () => {
   const m = S.models.find((x) => x.url === $("modelSel").value);
   if (m) loadPhoneModel(m);
@@ -557,8 +578,10 @@ async function init() {
     status("Server unreachable.");
     return;
   }
-  $("conf").value = S.cfg.model?.conf_threshold ?? 0.35;
-  $("confVal").textContent = Number($("conf").value).toFixed(2);
+  const t = S.cfg.model?.conf_thresholds || {};
+  $("conf").value = t.pothole ?? S.cfg.model?.conf_threshold ?? 0.35;
+  $("confCrack").value = t.crack ?? 0.25;
+  for (const id of ["conf", "confCrack"]) $(id + "Val").textContent = Number($(id).value).toFixed(2);
   S.models = (S.cfg.phone_models || []).filter((m) => m.imgsz).sort((a, b) => a.cost - b.cost);
   $("modelSel").innerHTML = S.models.map((m) => `<option value="${esc(m.url)}">${esc(m.variant)} · ${m.imgsz} px · ${m.size_mb} MB</option>`).join("");
   if (!S.models.length) {

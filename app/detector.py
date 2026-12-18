@@ -3,7 +3,7 @@
 The steps mirror Ultralytics' own predictor:
 1. letterbox the image to the model's fixed input size (grey 114 padding), RGB, 0-1, NCHW;
 2. ``output0`` (1, 4 + nc + 32, N): box (cx, cy, w, h), class scores, 32 mask coefficients per candidate;
-3. confidence filter, class-aware NMS;
+3. confidence filter (one threshold per class), class-aware NMS;
 4. ``output1`` (1, 32, H/4, W/4) mask prototypes: mask = sigmoid(coefficients @ prototypes), padding removed,
    resized to the image, cropped to the box, thresholded at 0.5.
 
@@ -76,14 +76,15 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
 
 
 class SegModel:
-    def __init__(self, path: Path, conf: float = 0.35, iou: float = 0.5, max_det: int = 50, threads: int = 0):
+    def __init__(self, path: Path, conf: float | dict[str, float] = 0.35, iou: float = 0.5, max_det: int = 50,
+                 threads: int = 0):
         opts = ort.SessionOptions()
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         if threads > 0:  # 0 = one thread per core. On a small CPU share, extra threads only fight for it.
             opts.intra_op_num_threads, opts.inter_op_num_threads = threads, 1
         self.session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
         self.path = Path(path)
-        self.conf, self.iou, self.max_det = conf, iou, max_det
+        self.iou, self.max_det = iou, max_det
 
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
@@ -95,17 +96,29 @@ class SegModel:
         names = ast.literal_eval(meta["names"]) if "names" in meta else {}
         self.names = {int(k): str(v) for k, v in names.items()}
         self.metadata = dict(meta)
+        self.conf = self.thresholds(conf)  # class name -> confidence threshold
+
+    def thresholds(self, conf: float | dict[str, float] | None) -> dict[str, float]:
+        """Class name -> confidence threshold. ``conf`` is None (this model's defaults), a number (every class) or a
+        dict (classes it leaves out keep their default)."""
+        base = getattr(self, "conf", {})
+        if conf is None:
+            return dict(base)
+        if not isinstance(conf, dict):
+            conf = dict.fromkeys(self.names.values(), conf)
+        return {n: float(conf.get(n, base.get(n, 0.35))) for n in self.names.values()}
 
     def info(self) -> dict:
         return {
             "file": self.path.name,
             "imgsz": list(self.imgsz),
             "classes": [self.names[k] for k in sorted(self.names)],
-            "conf_threshold": self.conf,
+            "conf_threshold": self.conf.get("pothole", min(self.conf.values(), default=0.35)),
+            "conf_thresholds": self.conf,
             "iou_threshold": self.iou,
         }
 
-    def predict(self, bgr: np.ndarray, conf: float | None = None) -> tuple[list[Detection], dict]:
+    def predict(self, bgr: np.ndarray, conf: float | dict[str, float] | None = None) -> tuple[list[Detection], dict]:
         t0 = time.perf_counter()
         h0, w0 = bgr.shape[:2]
         img, r, pad = letterbox(bgr, self.imgsz)
@@ -115,7 +128,7 @@ class SegModel:
         t2 = time.perf_counter()
         pred = next(o for o in outputs if o.ndim == 3)[0]
         protos = next(o for o in outputs if o.ndim == 4)[0]
-        dets = self._postprocess(pred, protos, (h0, w0), r, pad, self.conf if conf is None else conf)
+        dets = self._postprocess(pred, protos, (h0, w0), r, pad, self.thresholds(conf))
         t3 = time.perf_counter()
         timing = {
             "preprocess_ms": round((t1 - t0) * 1e3, 1),
@@ -124,7 +137,7 @@ class SegModel:
         }
         return dets, timing
 
-    def _postprocess(self, pred, protos, shape0, r, pad, conf_thr) -> list[Detection]:
+    def _postprocess(self, pred, protos, shape0, r, pad, conf_thr: dict[str, float]) -> list[Detection]:
         h0, w0 = shape0
         left, top, nw, nh = pad
         nm, mh, mw = protos.shape
@@ -133,7 +146,8 @@ class SegModel:
         scores = pred[:, 4 : 4 + nc]
         cls = scores.argmax(1)
         conf = scores[np.arange(len(cls)), cls]
-        keep = conf >= conf_thr
+        thr = np.array([conf_thr.get(self.names.get(c, str(c)), 0.35) for c in range(nc)], np.float32)
+        keep = conf >= thr[cls]
         if not keep.any():
             return []
         pred, cls, conf = pred[keep], cls[keep], conf[keep]

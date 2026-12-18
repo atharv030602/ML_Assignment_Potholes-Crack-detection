@@ -47,6 +47,7 @@ async function run() {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("conf", $("conf").value);
+  fd.append("crack_conf", $("confCrack").value);
   if ($("report").checked) {
     fd.append("report", "true");
     if ($("lat").value && $("lon").value) { fd.append("lat", $("lat").value); fd.append("lon", $("lon").value); }
@@ -59,6 +60,10 @@ async function run() {
     if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
     show(data);
     renderRows(data.detections);
+    const crack = data.by_type?.crack;
+    $("crackSum").innerHTML = crack && crack.count > 1
+      ? `${crack.count} cracks together cover ${(crack.area_frac * 100).toFixed(2)}% of the photo → ${badge(crack.severity)}`
+      : "";
     const t = data.timing_ms;
     $("timing").textContent = `${data.count} detection(s) · model ${data.model} · inference ${t.inference_ms} ms (+${(t.preprocess_ms + t.postprocess_ms).toFixed(0)} ms pre/post) on the server CPU`;
     let text = "";
@@ -84,8 +89,10 @@ const drop = $("drop");
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => setFile(e.dataTransfer.files[0]));
 
-$("conf").addEventListener("input", () => ($("confVal").textContent = Number($("conf").value).toFixed(2)));
-$("conf").addEventListener("change", run);
+for (const id of ["conf", "confCrack"]) {
+  $(id).addEventListener("input", () => ($(id + "Val").textContent = Number($(id).value).toFixed(2)));
+  $(id).addEventListener("change", run);
+}
 $("run").addEventListener("click", run);
 $("report").addEventListener("change", () => ($("locBox").style.display = $("report").checked ? "block" : "none"));
 $("locate").addEventListener("click", () => {
@@ -98,6 +105,10 @@ $("locate").addEventListener("click", () => {
 });
 
 fetch("/api/config").then((r) => r.json()).then((c) => {
-  if (c.model) { $("conf").value = c.model.conf_threshold; $("confVal").textContent = c.model.conf_threshold.toFixed(2); }
-  else msg("The model is not loaded on the server yet, so detection is unavailable.", "err");
+  if (c.model) {
+    const t = c.model.conf_thresholds || {};
+    $("conf").value = t.pothole ?? c.model.conf_threshold;
+    $("confCrack").value = t.crack ?? 0.25;
+    for (const id of ["conf", "confCrack"]) $(id + "Val").textContent = Number($(id).value).toFixed(2);
+  } else msg("The model is not loaded on the server yet, so detection is unavailable.", "err");
 }).catch(() => {});

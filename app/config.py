@@ -50,7 +50,10 @@ class Settings:
     fast_model_path: Path | None
     data_dir: Path
     thresholds_path: Path
-    conf: float  # detection confidence threshold
+    # Confidence thresholds. Cracks get a lower one: the model is less sure of thin, faint cracks (crack recall on the
+    # test split is ~0.5), while a lower pothole threshold lets feet and wheels in the frame through.
+    conf: float  # potholes (and any other class)
+    crack_conf: float
     iou: float  # NMS IoU threshold
     max_det: int
     max_side: int  # uploaded photos are downscaled to this before inference and storage
@@ -67,6 +70,10 @@ class Settings:
     # Private Hugging Face dataset repo that keeps reports across restarts (see persist.py); None = local disk only.
     hf_data_repo: str | None = None
 
+    @property
+    def class_conf(self) -> dict[str, float]:
+        return {"pothole": self.conf, "crack": self.crack_conf}
+
 
 def load_settings() -> Settings:
     model = os.environ.get("MODEL_PATH")
@@ -77,6 +84,7 @@ def load_settings() -> Settings:
         data_dir=data_dir,
         thresholds_path=Path(_env("SEVERITY_THRESHOLDS", str(APP_DIR / "severity_thresholds.json"))),
         conf=_env("CONF_THRESHOLD", 0.35, float),
+        crack_conf=_env("CRACK_CONF_THRESHOLD", 0.25, float),
         iou=_env("IOU_THRESHOLD", 0.5, float),
         max_det=_env("MAX_DET", 50, int),
         max_side=_env("MAX_IMAGE_SIDE", 1280, int),

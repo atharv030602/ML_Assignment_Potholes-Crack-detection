@@ -162,7 +162,7 @@ This is computed on the validation set. Each column is normalised by the true cl
 * **The "background" column looks alarming, but it isn't.** It holds predictions that match no labelled object.
   97 % of them are `crack`, and in absolute numbers there are about 38 000 such crack predictions. The reason:
   Ultralytics 8.4 builds this matrix at the validation confidence threshold (default **0.001**), not at a working threshold.
-  Every faint, low-score crack fragment counts. At the app's threshold of 0.35 almost all of them disappear. The
+  Every faint, low-score crack fragment counts. At the app's thresholds (0.35 for potholes, 0.25 for cracks) most of them disappear. The
   precision at the best-F1 threshold (0.77 for cracks on val) is the more useful number. Some of these "false
   positives" are also real cracks that have no label, for example cracks in the pothole photos (see section 9).
 
@@ -275,12 +275,13 @@ found by both YOLOv8n versions (0.46 and 0.48).
 * **Crack masks are wider than the real cracks.** Cracks were widened by about 4 px (at 640 px) so the model could learn
   them. The predicted crack masks are therefore "crack regions", not exact crack widths. That is fine for finding and
   reporting cracks, but they cannot be used to measure crack width.
-* **Severity depends on distance.** Severity is the area of the largest mask divided by the frame area, compared with
-  thresholds from the training set (minor ≤ 0.0085, moderate ≤ 0.044, severe above, for potholes; crack thresholds are
-  almost the same). The same pothole looks bigger up close. The phone app keeps the worst (closest) view of each
+* **Severity depends on distance.** Severity is mask area divided by frame area, compared with thresholds from the
+  training set (minor ≤ 0.0085, moderate ≤ 0.044, severe above, for potholes; crack thresholds are almost the same).
+  A pothole is rated by its own mask; cracks are rated by all cracks in the frame together, so a web of small cracks
+  counts as one damaged patch. The same pothole looks bigger up close. The phone app keeps the worst (closest) view of each
   pothole, which reduces this effect but does not remove it.
-* **Few background images.** Only 46 road images with no defect were in the data. The app's confidence threshold
-  (0.35), a track that must be confirmed over 3 frames, and duplicate merging reduce false alarms, but shadows, manhole
+* **Few background images.** Only 46 road images with no defect were in the data. The app's confidence thresholds
+  (0.35 for potholes, 0.25 for cracks), a track that must be confirmed over 3 frames, and duplicate merging reduce false alarms, but shadows, manhole
   covers and road markings can still trigger them.
 
 ## 10. How to reproduce

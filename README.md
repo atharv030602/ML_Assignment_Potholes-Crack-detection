@@ -121,12 +121,25 @@ training potholes are minor, a third moderate and a third severe. They are in
 | pothole | up to 0.85 % of the frame | up to 4.36 % | above 4.36 % |
 | crack | up to 0.82 % | up to 4.23 % | above 4.23 % |
 
+Which area counts:
+
+* **Pothole:** each pothole on its own. A report takes the largest pothole in the frame, because one deep hole is what
+  damages a wheel.
+* **Crack:** all cracks in the frame together (the union of their masks, so two overlapping pieces of the same crack
+  are not counted twice). A web of many small cracks is one badly damaged patch of road, even if no single crack is
+  large. Each crack in the frame shows this shared rating, and `/predict` returns it in `by_type`.
+
 The same pothole looks bigger up close, so severity depends on distance. The phone sends a worse view again, and the
 server keeps the worst view of each defect, which reduces this effect.
 
 ## API
 
 Full interactive documentation: **`/docs`**.
+
+**Confidence thresholds:** a detection is kept only if the model is at least this sure. Potholes use **0.35**, cracks
+**0.25**. Cracks are thin and faint, so the model is less sure of them (crack recall on the test split is about 0.5),
+and 0.35 hid real cracks. A lower pothole threshold would let feet and wheels at the bottom of the frame through as
+potholes, so it stays at 0.35. The upload page and the live page have a slider for each.
 
 **Detect in a photo**
 
@@ -143,11 +156,13 @@ A real response from the live server (polygon shortened):
   "image": {"width": 204, "height": 148},
   "model": "y8n_640.onnx",
   "timing_ms": {"preprocess_ms": 5.4, "inference_ms": 1017.3, "postprocess_ms": 188.9},
+  "conf_thresholds": {"pothole": 0.35, "crack": 0.25},
   "count": 1,
   "detections": [
     {"class_id": 0, "class": "pothole", "confidence": 0.8909, "severity": "severe", "area_frac": 0.3335,
      "box": [16.2, 23.6, 199.6, 103.5], "polygons": [[[0.07843, 0.47973], [0.07843, 0.54054], "..."]]}
   ],
+  "by_type": {"pothole": {"count": 1, "area_frac": 0.3335, "severity": "severe"}},
   "location": null
 }
 ```
@@ -160,9 +175,11 @@ Fields of `/predict` (form data):
 | `lat`, `lon`, `accuracy` | optional location; without them, the GPS in the photo's EXIF data is used if present |
 | `report` | `true` to also put the detections on the map; the response then has a `reports` list |
 | `annotate` | `true` to get the photo with masks drawn, as base64 JPEG |
-| `conf` | confidence threshold (default 0.35) |
+| `conf` | confidence threshold for every class (default: 0.35 for potholes, 0.25 for cracks) |
+| `crack_conf` | confidence threshold for cracks only; overrides `conf` for cracks |
 
 `box` is in pixels of the uploaded image; polygon points are fractions (0–1) of its width and height.
+`by_type` gives, per class, the number of detections, the area that decides severity and the severity.
 `reports[].status` is `created`, `merged` (same defect as an existing report) or `duplicate` (a retry of a report
 already received).
 
@@ -214,7 +231,7 @@ docker build -t roadwatch . && docker run -p 7860:7860 roadwatch
 |---|---|---|
 | `MODEL_PATH` | most accurate export found | model for `/predict` |
 | `FAST_MODEL_PATH` | cheapest export of at least 416 px | model for frames streamed from phones |
-| `CONF_THRESHOLD`, `IOU_THRESHOLD` | 0.35, 0.5 | detection threshold and NMS overlap |
+| `CONF_THRESHOLD`, `CRACK_CONF_THRESHOLD`, `IOU_THRESHOLD` | 0.35, 0.25, 0.5 | detection thresholds (potholes, cracks) and NMS overlap |
 | `DEDUP_RADIUS_POTHOLE_M`, `DEDUP_RADIUS_CRACK_M`, `DEDUP_MAX_RADIUS_M` | 10, 15, 25 | duplicate merging radii |
 | `BLUR_PRIVACY` | 1 | blur faces and number plates in stored photos |
 | `ADMIN_TOKEN` | not set | allows `DELETE /api/reports` |

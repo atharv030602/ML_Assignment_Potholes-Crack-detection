@@ -37,10 +37,17 @@
 
       <section class="card">
         <div class="row" style="margin-top:0">
-          <label for="conf">Confidence threshold</label>
+          <label for="conf">Pothole confidence</label>
           <input type="range" id="conf" min="0.1" max="0.9" step="0.05" value="0.35">
           <b id="confVal">0.35</b>
         </div>
+        <div class="row">
+          <label for="confCrack">Crack confidence</label>
+          <input type="range" id="confCrack" min="0.1" max="0.9" step="0.05" value="0.25">
+          <b id="confCrackVal">0.25</b>
+        </div>
+        <div class="note">Only detections at least this sure are shown. Cracks are thin and faint, so the model is
+          less sure of them: their threshold is lower.</div>
         <div class="row">
           <label><input type="checkbox" id="report"> Add the detections to the map</label>
         </div>
@@ -64,7 +71,10 @@
           <thead><tr><th>Type</th><th>Confidence</th><th>Severity</th><th>Mask area</th></tr></thead>
           <tbody id="rows"><tr><td colspan="4" style="color:var(--muted)">—</td></tr></tbody>
         </table>
-        <div class="note">Severity = mask area as a share of the photo, compared with the size of training-set defects.</div>
+        <div class="note" id="crackSum"></div>
+        <div class="note">Severity = mask area as a share of the photo, compared with the size of
+          training-set defects. A pothole is rated on its own; cracks are rated all together, so many small cracks
+          count as one damaged patch.</div>
       </section>
     </div>
   </main>

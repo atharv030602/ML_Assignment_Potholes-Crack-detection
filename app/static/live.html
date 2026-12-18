@@ -46,8 +46,10 @@
     <div class="row"><label for="runOn">Run the model on</label>
       <select id="runOn"><option value="phone">this phone (ONNX Runtime Web)</option><option value="server">the server (sends frames)</option></select></div>
     <div class="row"><label for="modelSel">Model input size</label><select id="modelSel"></select></div>
-    <div class="row"><label for="conf">Confidence</label>
-      <input type="range" id="conf" min="0.15" max="0.8" step="0.05" value="0.35"><b id="confVal">0.35</b></div>
+    <div class="row"><label for="conf">Pothole confidence</label>
+      <input type="range" id="conf" min="0.1" max="0.8" step="0.05" value="0.35"><b id="confVal">0.35</b></div>
+    <div class="row"><label for="confCrack">Crack confidence</label>
+      <input type="range" id="confCrack" min="0.1" max="0.8" step="0.05" value="0.25"><b id="confCrackVal">0.25</b></div>
     <div class="row"><label><input type="checkbox" id="autoReport" checked> Report detections to the map</label></div>
     <div class="note" id="stats"></div>
     <div class="row"><button id="closeSettings" class="btn ghost">Close</button></div>
