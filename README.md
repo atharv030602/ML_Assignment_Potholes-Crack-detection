@@ -260,8 +260,38 @@ The free plan has limits:
 
 ## Road test
 
-_To be added: a walk of at least 500 m with the live page, counting defects found, defects missed and false alerts,
-with the route and the reports on the map._
+### Test 1: 18 Dec 2026, morning, Nagpur, phone on a scooter
+
+The live page ran on a Samsung Galaxy A15 with YOLOv8n on the phone, at confidence 0.35 for both classes (before the
+crack threshold was lowered to 0.25). The first run took 37 minutes (08:16–08:53). The reports of that run lie
+3.0 km apart if joined by straight lines, so the road covered was longer. A short second run followed at 10:35.
+GPS accuracy of the reports was 2–6 m, with one at 30 m. Each report photo was checked by hand.
+
+| Result | Count | Reports |
+|---|---|---|
+| Reports sent | 12 | #7–#18 |
+| Real defects found | 3 | #8, #12, #15 |
+| False alerts | 9 | #7, #9, #10, #11, #13, #14, #16, #17, #18 |
+| Missed | not counted | no tally of the potholes passed was kept; the photo of #7 shows a pothole the model did not mask |
+
+Only 3 of the 12 alerts (25 %) were real. The false alerts had two causes:
+
+* **The scooter and feet at the bottom of the frame (5):** #9, #10, #11 and #13 are the front of the scooter, and #16
+  is feet, reported as a crack. Training photos never show these. Close to the camera they are large, dark, rounded
+  shapes, like a pothole.
+* **Bare ground at the road edge (4):** #7 is plain road just ahead, #14 and #17 are soil at the road edge, and #18 is
+  a strip of paver blocks. Only 46 of the training images are roads with no defect, so the model has seen little
+  plain ground.
+
+False alerts are taken off the map on the admin page. They stay there, so they can still be counted.
+
+For the next test, the phone is held so that the bottom of the frame shows road about 1 m ahead, without feet or the
+vehicle in it.
+
+### Test 2: recorded walk
+
+_To be added: a walk of at least 500 m on the footpath, filmed for the demo video. Defects found, missed and false
+alerts are counted from the phone's screen recording._
 
 ## Training
 
