@@ -6,7 +6,7 @@ masks live. Each defect is reported once, with photo, GPS location and severity,
 | | |
 |---|---|
 | Live link | **https://roadwatch-b3a6.onrender.com** (map) · [`/live`](https://roadwatch-b3a6.onrender.com/live) phone camera · [`/upload`](https://roadwatch-b3a6.onrender.com/upload) photo upload · [`/docs`](https://roadwatch-b3a6.onrender.com/docs) API. Free Render plan: after 15 min without visitors, the first request takes about a minute |
-| Demo video | _TBD_ |
+| Demo video | [Watch on Google Drive](https://drive.google.com/file/d/1_OGPBXy3GRB7rJBnD3TrPiuC2cVz0HiG/view?usp=sharing) |
 | Model | YOLOv8s-seg (server) and YOLOv8n-seg (phone and free server), 2 classes (`pothole`, `crack`), trained from COCO weights. ONNX files: [huggingface.co/atharvmitkari/roadwatch-models](https://huggingface.co/atharvmitkari/roadwatch-models) |
 | Test mask mAP@50 | YOLOv8s: pothole **0.806**, crack **0.537**, all 0.672 (mAP@50-95: 0.451 / 0.222 / 0.337) |
 | Phone model (YOLOv8n) | Test mask mAP@50: pothole 0.765, crack 0.543, all 0.654. 23 FPS at 416 px on a laptop CPU, about 2.4 FPS in the browser of a Samsung Galaxy A15 |
